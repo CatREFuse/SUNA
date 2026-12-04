@@ -107,6 +107,7 @@ import { sendMessageDescription, withSemanticBubbleRules } from './chat-bubble-r
 import { withGroupReplyStyleRules } from './group-reply-style-rules.mjs';
 import { createConversationObservability } from './conversation-observability.mjs';
 import { estimateCall } from '../models/model-pricing.mjs';
+import { seedDemoBook } from './demo-seed.mjs';
 
 const AIKO_PERSONALITY=JSON.parse(readFileSync(new URL('./data/aiko.json',import.meta.url),'utf8'));
 const DEFAULT_APPEARANCE=Object.freeze({transparency:50,blur:'system'});
@@ -495,7 +496,7 @@ export function createBookService({ dataDir, runtime, workerClient, toneClient, 
   const appearanceSettings=settings();
   if(appearanceSettings.appearance===undefined)put('settings','app',{...appearanceSettings,appearance:{...DEFAULT_APPEARANCE}},appearanceSettings.version);
   else if(appearanceSettings.appearance&&typeof appearanceSettings.appearance==='object'&&!Array.isArray(appearanceSettings.appearance)&&(!Object.hasOwn(appearanceSettings.appearance,'transparency')||!Object.hasOwn(appearanceSettings.appearance,'blur')))put('settings','app',{...appearanceSettings,appearance:{...DEFAULT_APPEARANCE,...validateAppearance(appearanceSettings.appearance)}},appearanceSettings.version);
-  if(!list('character').length){put('character','aiko',{id:'aiko',name:'助手',role:'administrator',persona:AIKO_PERSONALITY.immutable.backgrounds,personality:clone(AIKO_PERSONALITY),personaSource:'sanitized-public-defaults',color:'#64748b',avatar:'助',state:{emotion:'平静',environment:'',pad:{pleasure:0,arousal:0,dominance:0}},memoryVersion:0,createdAt:clock()});}
+  if(!list('character').length&&!seedDemoBook({put,clock})){put('character','aiko',{id:'aiko',name:'助手',role:'administrator',persona:AIKO_PERSONALITY.immutable.backgrounds,personality:clone(AIKO_PERSONALITY),personaSource:'sanitized-public-defaults',color:'#64748b',avatar:'助',state:{emotion:'平静',environment:'',pad:{pleasure:0,arousal:0,dominance:0}},memoryVersion:0,createdAt:clock()});}
   const legacy=new Map([['runtime:system',BASE_PROMPT],['runtime:dev',''],['runtime:user_input','<system_time>{{system_time}}</system_time>\n<message_context>{{message_context}}</message_context>\n{{user_input}}']]);
   const legacyLabels=new Map([['runtime:system','角色系统提示词'],['runtime:dev','开发补充提示词'],['runtime:user_input','本轮输入']]);
   function untouchedLegacyPrompt(old,entry){return old.revision===1&&old.version===1&&old.draft===old.content&&legacy.get(`${entry.scope}:${entry.name}`)===old.content&&old.content!==entry.content&&[entry.name,entry.label,legacyLabels.get(`${entry.scope}:${entry.name}`)].includes(old.label)&&(old.draftLabel??old.label)===old.label&&Object.keys(old.metadata??{}).length===0&&Object.keys(old.draftMetadata??{}).length===0;}

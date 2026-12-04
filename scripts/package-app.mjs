@@ -58,6 +58,7 @@ await cp(path.join(root,'src'),path.join(backendStage,'src'),{recursive:true,fil
 // Keep those imports self-contained; the runtime's installed plugin copy below
 // has a separate location and lifecycle.
 await cp(path.join(root,'plugins'),path.join(backendStage,'plugins'),{recursive:true,verbatimSymlinks:true,filter:src=>!path.basename(src).startsWith('._')});
+await cp(path.join(root,'demo'),path.join(backendStage,'demo'),{recursive:true,filter:src=>!path.basename(src).startsWith('._')});
 const localAsrPath=localAsr&&path.join('plugins/local-asr/bin',path.basename(localAsr.output));
 if(localAsrPath){
   const target=path.join(backendStage,localAsrPath);

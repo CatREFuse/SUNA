@@ -1,16 +1,27 @@
-# SUNA
+# SUNA (Demo Branch)
 
 SUNA is a desktop application for managing multiple conversational roles, conversations, channels, plugins, tools, memory, and scheduled work.
 
-This branch (`main` / `dev`) contains the clean application source code with generic starter prompts and a blank default role. It intentionally excludes personal role profiles, account bindings, chat histories, memories, logs, credentials, bundled runtimes, and private assets.
+This `demo` branch includes pre-configured, privacy-sanitized character presets, 3D/frame appearance assets, and skills for:
 
-## Requirements
+- **阿罗娜 (Arona)** — persona & configuration, avatar, 3D GLB model (`阿罗娜.glb`), enabled skills (`codex-run`, `frontend-design`)
+- **普拉娜 (Plana)** — persona & configuration, avatar, 3D GLB model (`普拉娜.glb`), frame animation outfit (`plana-baseline-frames-v1.png`), enabled skills (`codex-run`, `plana-classroom-gomoku`, `plana-night-street`)
+- **言叶 (Kotoha)** — persona & configuration, avatar (`kotoha.png`), emotion recovery settings
+- **3D Scene Plugin** — `plugins/ocean-classroom` (`scene.glb`)
+- **Bundled Demo Skills** — `demo/skills/` (`codex-run`, `frontend-design`, `plana-classroom-gomoku`, `plana-night-street`, `cos-photography-collection`) plus built-in skills in `plugins/suna-dsh/builtin-skills/`
+
+## Privacy & Sanitization
+
+All personal and private data has been strictly removed from this branch:
+- No memories, work summaries, diaries, dreams, or person profiles
+- No chat histories, logs, temporary files, or cached attachments
+- No QQ/channel bindings, user UIDs, local home paths, API keys, or credentials
+
+On first launch with a fresh data directory, SUNA automatically seeds the three sanitized characters, their appearance assets, and skills with clean empty conversations.
+
+## Requirements & Quick Start
 
 - Node.js 24+
-- Optional bundled/external DSH runtime for live model conversations
-- Optional Live2D Cubism Core (see `public/vendor/live2d/NOTICE.md`)
-
-## Development
 
 ```bash
 npm install
@@ -18,16 +29,4 @@ npm run build
 npm run dev
 ```
 
-## Scripts
-
-- `npm run dev` — start the Electron desktop app with Vite dev server
-- `npm run dev:web` — start the web renderer dev server
-- `npm run dev:api` — start the local API server
-- `npm run build` — run TypeScript checks (`vue-tsc --noEmit`) and build the renderer
-- `npm test` — run unit tests
-
-## Branches
-
-- `main` — clean sanitized application source without pre-configured characters
-- `dev` — active development branch synced with `main`
-- `demo` — demo branch with pre-configured sanitized characters (Arona, Plana, Kotoha), 3D/appearance assets, and skills (without any personal data, memories, logs, or credentials)
+Configure your own model provider API key in Settings before starting live conversations.

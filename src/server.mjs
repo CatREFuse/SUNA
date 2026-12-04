@@ -18,6 +18,7 @@ import { randomBytes,randomUUID } from 'node:crypto';
 import {createComposerAttachments} from './core/composer-attachments.mjs';
 import {createComposerAttachmentRoutes} from './server/composer-attachment-routes.mjs';
 import { createBookService } from './core/book-service.mjs';
+import { seedDemoResources } from './core/demo-seed.mjs';
 import { createCharacterLibrary } from './core/character-library.mjs';
 import { createCharacterResourceRoutes } from './server/character-resources.mjs';
 import {createPersonProfileRoutes} from './server/person-profile-routes.mjs';
@@ -74,6 +75,7 @@ export async function createBookServer({projectRoot=defaultProject,dataDir=path.
   const modelProviders=createModelProviderService({registry,runtime});
   const channelHost=channelOverride??new ChannelHost({pluginRoot:path.join(dataDir,'channels/plugins'),log,onConfigUpdate:(accountId,patch)=>channelRouter?.saveConfig(accountId,patch)});
   await channelHost.init();
+  seedDemoResources({dataDir});
   const assets=assetsOverride??createAssetStore({dataDir});
   const characterAvatars=createCharacterAvatars({uiDir,resolveAsset:url=>assets.resolveUrlPath(url),resolveMedia:relative=>book.resolveMedia(relative)});
   const search=await createWebsearchService({dataDir,...(searchTransport?{fetchImpl:searchTransport}:{})});
