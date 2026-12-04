@@ -1,0 +1,8 @@
+import {nextTick} from 'vue';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {componentFixture} from './vue-setup-fixture.mjs';
+async function fixture(t,contentWidth){const writes=[];const f=await componentFixture(t,'components/ResizableSidebar.vue',{name:'附属功能',storageKey:'fixture-aside',width:360,min:280,max:720,side:'right',contentWidth},{globals:{localStorage:{getItem:()=>JSON.stringify({width:720}),setItem:(key,value)=>writes.push([key,JSON.parse(value)])}}});return {...f,writes};}
+test('first arrow after visual clamp starts from rendered width, preference stays unchanged until interaction',async t=>{const f=await fixture(t,488);assert.equal(f.ui.size.value,720);assert.equal(f.writes.length,0);f.props.contentWidth=480;await nextTick();assert.equal(f.writes.length,0);f.props.contentWidth=488;await nextTick();f.ui.key({key:'ArrowRight',preventDefault(){}});assert.equal(f.ui.size.value,472);await nextTick();assert.equal(f.writes.at(-1)[1].width,472);});
+test('first 20px pointer move after visual clamp immediately resizes from actual width',async t=>{const f=await fixture(t,488);f.ui.start({button:0,clientX:600,pointerId:1,currentTarget:{setPointerCapture(){}},preventDefault(){}});f.ui.move({clientX:620});assert.equal(f.ui.size.value,468);f.ui.stop();assert.equal(f.ui.dragging.value,false);});
+test('sidebars without a presentation width retain normal preferred-width drag and arrow behavior',async t=>{const f=await fixture(t,undefined);f.ui.key({key:'ArrowRight',preventDefault(){}});assert.equal(f.ui.size.value,704);f.ui.start({button:0,clientX:600,pointerId:1,currentTarget:{setPointerCapture(){}},preventDefault(){}});f.ui.move({clientX:620});assert.equal(f.ui.size.value,684);});

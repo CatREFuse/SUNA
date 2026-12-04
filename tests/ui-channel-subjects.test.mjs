@@ -1,0 +1,26 @@
+import test from 'node:test';
+import {nextTick} from 'vue';
+import assert from 'node:assert/strict';
+import {componentFixture} from './vue-setup-fixture.mjs';
+import * as sidebarNavigation from '../src/ui/sidebar-navigation.mjs';
+import * as conversationState from '../src/ui/conversation-state.mjs';
+const conversations=[{id:'one',channel:'onebot',kind:'direct',participantIds:['plana'],title:'私聊'},{id:'two',channel:'onebot',kind:'group',participantIds:['plana','arona'],title:'群聊'},{id:'three',channel:'onebot',kind:'direct',participantIds:['arona'],title:'私聊'}];
+test('channel list has no role or kind categories, preserves group participation and isolates sources',async t=>{
+ const {ui,props}=await componentFixture(t,'components/ConversationList.vue',{scope:'channel',conversations,characters:[{id:'plana',name:'同行者B'},{id:'arona',name:'同行者A'}],selected:'one',query:'',kind:'all',drafts:{},busyIds:[],errorIds:[],loading:false},{conversationState,modules:{'../sidebar-navigation.mjs':sidebarNavigation}});
+ assert.equal(ui.roleFilter,undefined,'the removed role filter cannot silently exclude a group');
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['one','two','three']);
+ props.kind='direct';await nextTick();
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['one','two','three'],'legacy category state does not hide groups');
+ assert.equal(ui.channelRole(conversations[1]).id,'plana','channel identity follows the first participating role');
+ assert.equal(props.selected,'one','changing legacy kind state does not switch the active conversation');
+ const local={id:'local',channel:'desktop',kind:'direct',participantIds:['arona'],title:'应用私聊'};
+ props.conversations=[...conversations,local];await nextTick();
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['one','two','three'],'channel list never includes app conversations');
+ props.scope='desktop';await nextTick();
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['local'],'main list only includes explicitly supplied external rows when enabled');
+ props.includeChannels=true;await nextTick();
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['one','two','three','local']);
+ props.scope='channel';await nextTick();
+ assert.deepEqual(Array.from(ui.visibleConversations.value,c=>c.id),['one','two','three'],'returning to channel scope keeps its source boundary');
+ assert.equal(props.selected,'one');
+});

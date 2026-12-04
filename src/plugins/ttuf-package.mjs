@@ -1,3 +1,4 @@
+import {validatePetScene} from './pet-scene.mjs';
 import {validatePluginUI} from './ui-package.mjs';
 import {readZip,sha256} from '../channels/archive.mjs';
 const types=new Set(['text','string','secret','number','boolean','textarea','select','conversation','character','channel-conversation']);
@@ -11,7 +12,8 @@ export function validateTtufPackage(manifest,files){
     if(field.type==='select'&&(!Array.isArray(field.options)||!field.options.length||field.options.length>100||field.options.some(item=>{const value=item&&typeof item==='object'?item.value:item;return !['string','boolean','number'].includes(typeof value)||typeof value==='number'&&!Number.isFinite(value)})))throw new Error('PLUGIN_CONFIG_SCHEMA_INVALID');
   }
   if(!manifest.files||typeof manifest.files!=='object'||Array.isArray(manifest.files)||!manifest.files[manifest.entry]||files.size!==Object.keys(manifest.files).length+1||!files.has('manifest.json'))throw new Error('PLUGIN_FILES_INVALID');
-  for(const [file,digest] of Object.entries(manifest.files))if(!/^[a-zA-Z0-9._/-]+\.(mjs|json|md|txt|html)$/.test(file)||file.startsWith('/')||file.split('/').some(part=>!part||part==='.'||part==='..')||!/^([a-f0-9]{64})$/.test(digest)||!files.has(file)||sha256(files.get(file))!==digest)throw new Error('PLUGIN_FILE_INTEGRITY');
+  for(const [file,digest] of Object.entries(manifest.files))if((!(/^[a-zA-Z0-9._/-]+\.(mjs|json|md|txt|html)$/.test(file)) && !(file==='scene.glb'&&manifest.petScene))||file.startsWith('/')||file.split('/').some(part=>!part||part==='.'||part==='..')||!/^([a-f0-9]{64})$/.test(digest)||!files.has(file)||sha256(files.get(file))!==digest)throw new Error('PLUGIN_FILE_INTEGRITY');
+  validatePetScene(manifest,files);
   validatePluginUI(manifest,files);
   return manifest;
 }

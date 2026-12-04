@@ -356,7 +356,11 @@ export function createWorkerClientRequest({dataDir,projectRoot=path.resolve('.')
     // Worker receives a fresh transcript, never previous model state or tools.
     return message.role==='assistant'?{role:'assistant',content:[{type:'text',text:message.content}],api:model.api,provider:model.provider,model:id,usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},stopReason:'stop',timestamp:Date.now()}:{role:message.role==='developer'?'system':message.role,content:message.content,timestamp:Date.now()};
    })};
-   if(format.type!=='text')context.messages.unshift({role:'system',content:format.type==='json_object'?'Return exactly one JSON object, without Markdown fences or other text. Do not call tools.':`Return exactly one JSON object matching this JSON Schema${wrapped?'; put the requested result in its result property':''}, without Markdown fences or other text. Do not call tools.\n${JSON.stringify(wireFormat.schema)}`,timestamp:Date.now()});
+   // The SDK carries the schema in the native output-format field. Keep a
+   // short instruction for JSON mode and the business-result wrapper.
+   if(format.type!=='text')context.messages.unshift({role:'system',content:wrapped
+     ?'Return one JSON object with the requested value in its result property. Do not call tools.'
+     :'Return one JSON object without Markdown fences. Do not call tools.',timestamp:Date.now()});
    check();
    const scope=input.telemetryContext??{};
    const pricingSnapshot=normalizePricing(configuredModel?.pricing??null);
@@ -377,6 +381,13 @@ export function createWorkerClientRequest({dataDir,projectRoot=path.resolve('.')
    if(!text.trim())throw failure('WORKER_CLIENT_FAILED');
    let value=text;if(format.type!=='text'){try{value=JSON.parse(text);}catch{throw failure('WORKER_CLIENT_RESULT');}}
    if(wrapped){if(!json(value)||!matches(value,wireFormat.schema))throw failure('WORKER_CLIENT_RESULT');value=value.result;}
+   // Channel decision providers that still emit the former shape can decide
+   // participation. Missing evidence cannot establish an automatic quote.
+   if(input.name==='group_scheduler'&&format.name==='group_participation'&&
+      format.schema?.properties?.decisions?.items?.required?.includes('replySourceId')&&Array.isArray(value?.decisions)){
+    value={...value,decisions:value.decisions.map(decision=>plain(decision)&&!Object.hasOwn(decision,'replySourceId')
+      ? {...decision,replySourceId:null} : decision)};
+   }
    validateWorkerResponse(value,input.responseFormat);
    return {text,result:value,provider,model:id,...(result.usage?{usage:result.usage}:{})};
   }

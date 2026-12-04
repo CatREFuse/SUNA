@@ -1,3 +1,4 @@
+import {lookupProfileResult,validateProfileLookup} from './person-profile-lookup.mjs';
 import {createHash} from 'node:crypto';
 import {normalizeProfileSubject} from './person-profile-store.mjs';
 
@@ -10,7 +11,7 @@ const supplied=(input,field)=>Object.hasOwn(input,field)&&input[field]!=null;
 const identifier=value=>typeof value==='string'&&value.length>0&&value.length<=512&&value===value.trim()&&!/[\x00-\x1f]/.test(value);
 
 /** Non-destructive, observer-scoped aliases supplied exclusively by trusted routing configuration. */
-export function createPrimaryProfileView({store,getAliases}={}){
+export function createPrimaryProfileView({store,getAliases,readVirtual}={}){
   for(const name of ['get','idFor','entries','update','hasDecision','completeDecision','detail','recall'])if(typeof store?.[name]!=='function')throw new TypeError(`Primary profile view requires store.${name}`);
   if(typeof getAliases!=='function')throw new TypeError('Primary profile view requires trusted aliases');
 
@@ -52,7 +53,8 @@ export function createPrimaryProfileView({store,getAliases}={}){
     }
     const times=field=>snapshot.aliases.map(item=>item[field]).filter(value=>typeof value==='string'&&value).sort();
     const created=times('createdAt'),updated=times('updatedAt');
-    return {id:store.idFor({characterId:snapshot.characterId,subject:PRIMARY_PROFILE_SUBJECT}),characterId:snapshot.characterId,subject:{...PRIMARY_PROFILE_SUBJECT},profile:lines.join('\n'),addressNames,version:0,createdAt:created[0]??'',updatedAt:updated.at(-1)??'',source:null,aliases};
+    const item={id:store.idFor({characterId:snapshot.characterId,subject:PRIMARY_PROFILE_SUBJECT}),characterId:snapshot.characterId,subject:{...PRIMARY_PROFILE_SUBJECT},profile:lines.join('\n'),addressNames,version:0,createdAt:created[0]??'',updatedAt:updated.at(-1)??'',source:null,aliases};
+    return readVirtual?readVirtual(item,snapshot.bindings):item;
   }
   function get({characterId,subject}){
     const snapshot=state(characterId),target=bound(subject,snapshot);
@@ -79,6 +81,7 @@ export function createPrimaryProfileView({store,getAliases}={}){
     if(!snapshot.native&&fields){
       const base=Object.hasOwn(input,'baseSnapshot')?input.baseSnapshot:primary(snapshot);
       if(base!=null){
+        if(base.compressionPending)fail('PROFILE_COMPRESSION_PENDING','主用户历史画像正在整理，请稍后更新');
         if(base.characterId!==input.characterId||base.id!==store.idFor({characterId:input.characterId,subject})||key(normalizeProfileSubject(base.subject))!==primaryKey||base.version!==0)fail('PROFILE_INVALID','主用户画像基准快照无效');
         if(!supplied(input,'profile'))patch.profile=base.profile;
         if(!supplied(input,'addressNames'))patch.addressNames=clone(base.addressNames);
@@ -101,6 +104,15 @@ export function createPrimaryProfileView({store,getAliases}={}){
     const filtered=items.filter(item=>(!kind||item.subject.kind===kind)&&(!needle||[item.subject.name,item.subject.platform,item.subject.id,...item.addressNames,item.profile,...(item.aliases??[]).flatMap(alias=>[alias.name,alias.platform,alias.id])].some(value=>value.toLocaleLowerCase().includes(needle))));
     return {items:filtered.slice(offset,offset+limit),total:filtered.length,offset,limit};
   }
+  function lookup({characterId,selector}){
+    const query=validateProfileLookup(selector);
+    const snapshot=state(characterId),unified=primary(snapshot);
+    const entries=snapshot.entries.filter(item=>!snapshot.aliasKeys.has(key(item.subject))&&key(item.subject)!==primaryKey);
+    if(unified)entries.push(unified);
+    return lookupProfileResult({query,entries,aliasesFor:item=>item===unified
+      ? [...snapshot.aliases.map(alias=>alias.subject),...snapshot.bindings.map(binding=>({kind:'human',platform:binding.platform,id:binding.id}))]
+      : []});
+  }
   function detail({characterId,id}){
     const snapshot=state(characterId);
     if(id===store.idFor({characterId,subject:PRIMARY_PROFILE_SUBJECT})){
@@ -122,5 +134,5 @@ export function createPrimaryProfileView({store,getAliases}={}){
     }
     return items;
   }
-  return {get,update,hasDecision:input=>decision(input,'hasDecision'),completeDecision:input=>decision(input,'completeDecision'),list,detail,recall,identityStamp,resolveSubject};
+  return {get,update,hasDecision:input=>decision(input,'hasDecision'),completeDecision:input=>decision(input,'completeDecision'),list,detail,recall,lookup,identityStamp,resolveSubject};
 }

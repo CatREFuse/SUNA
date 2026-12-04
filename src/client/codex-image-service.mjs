@@ -20,7 +20,8 @@ function providerDiagnostic(scope,response,text){
  try{if(typeof scope.onDiagnostic==='function'){const value=scope.onDiagnostic(receipt);if(value&&typeof value.then==='function')Promise.resolve(value).catch(()=>{});}}catch{}
 }
 function parameters(payload){
- if(!plain(payload)||Object.keys(payload).some(k=>!['prompt','size','quality','references'].includes(k))||typeof payload.prompt!=='string'||!payload.prompt.trim()||payload.prompt.length>20000||payload.prompt.includes('\0'))fail('IMAGE_ARGUMENTS_INVALID');
+ if(!plain(payload)||Object.keys(payload).some(k=>!['prompt','size','quality','references','reference_source'].includes(k))||typeof payload.prompt!=='string'||!payload.prompt.trim()||payload.prompt.length>20000||payload.prompt.includes('\0'))fail('IMAGE_ARGUMENTS_INVALID');
+ if(payload.reference_source!==undefined&&!['library','avatar'].includes(payload.reference_source))fail('IMAGE_ARGUMENTS_INVALID');
  if(payload.size!==undefined&&!['1024x1024','1024x1536','1536x1024','auto'].includes(payload.size)||payload.quality!==undefined&&!['low','medium','high','auto'].includes(payload.quality))fail('IMAGE_ARGUMENTS_INVALID');
  const refs=payload.references??[];
  if(!Array.isArray(refs)||refs.length>4||refs.some(ref=>!plain(ref)||!['media','workbench'].includes(ref.kind)||Object.keys(ref).some(k=>!['kind','id','path'].includes(k))||ref.kind==='media'&&(typeof ref.id!=='string'||!ref.id||Object.hasOwn(ref,'path'))||ref.kind==='workbench'&&(typeof ref.path!=='string'||!ref.path||Object.hasOwn(ref,'id'))))fail('IMAGE_REFERENCE_INVALID');
@@ -63,6 +64,8 @@ export function createCodexImageService({resolveProvider,fetchImpl=fetch,sleep=d
  async function generate(raw,scope={}){
   const input=parameters(raw),selfie=scope.toolName==='suna_selfie';if(!['suna_generate_image','suna_selfie'].includes(scope.toolName))fail('IMAGE_TOOL_INVALID');
   if(selfie&&input.references.length>1)fail('IMAGE_REFERENCE_LIMIT');
+  if(!selfie&&input.reference_source!==undefined)fail('IMAGE_ARGUMENTS_INVALID');
+  const useAvatar=selfie&&input.reference_source==='avatar',useLibrary=selfie&&!useAvatar;
   if(typeof scope.assertCurrent!=='function'||typeof scope.media?.persistBytes!=='function')throw new TypeError('Host media and lifetime guard required');
   const deadline=Math.min(Number.isFinite(scope.deadline)?scope.deadline:Infinity,clock()+600000),timeout=new AbortController(),signal=AbortSignal.any([timeout.signal,...(scope.signal?[scope.signal]:[])]),timer=setTimeout(()=>timeout.abort(Object.assign(new Error('IMAGE_TIMEOUT'),{code:'IMAGE_TIMEOUT'})),Math.max(0,deadline-clock()));
   let providerCurrent;const check=()=>{signal.throwIfAborted();if(clock()>=deadline)fail('IMAGE_TIMEOUT');if(scope.assertCurrent()===false)fail('IMAGE_CANCELLED');if(providerCurrent?.()===false)fail('IMAGE_PROVIDER_CHANGED');};
@@ -88,7 +91,16 @@ export function createCodexImageService({resolveProvider,fetchImpl=fetch,sleep=d
     const copy=Buffer.from(bytes);retained.push(copy);referenceImages.push({bytes:copy,sourceSha256,descriptor:{mime:descriptor.mime,width:descriptor.width,height:descriptor.height}});referenceInputs.push({type:'input_image',image_url:`data:${descriptor.mime};base64,${copy.toString('base64')}`});}finally{if(image!==value)image?.dispose?.();}
    };
    let prompt=input.prompt;
-   if(selfie){
+   if(useAvatar){
+    failureStage='avatar-reference';
+    if(typeof scope.media.resolveAvatar!=='function')fail('SELFIE_AVATAR_UNAVAILABLE');
+    let source;
+    try{
+      source=await abortable(scope.media.resolveAvatar({signal}),signal);
+      await addReference(source);
+    }finally{const bytes=source?.data??source?.bytes;if(Buffer.isBuffer(bytes))bytes.fill(0);}
+    prompt+='\n\n将第一张输入图作为当前角色桌宠造型的身份参考，保留身份和外观特征，按用户描述生成新画面。其他输入图只作为场景或构图参考。';
+   }else if(useLibrary){
     if(!selfieLibrary||typeof selfieLibrary.list!=='function'||typeof selfieLibrary.readForRun!=='function')fail('SELFIE_REFERENCES_MISSING');
     failureStage='catalog';librarySnapshot=await selfieLibrary.list({characterId:scope.characterId});check();libraryVersion=librarySnapshot.version;
     if(!librarySnapshot.items?.length)fail('SELFIE_REFERENCES_MISSING');
@@ -111,10 +123,13 @@ export function createCodexImageService({resolveProvider,fetchImpl=fetch,sleep=d
     bytes=extractCodexImage(text);outputBytes=bytes;break;
    }
    }
-   check();if(provider?.assertCurrent?.()===false)fail('IMAGE_PROVIDER_CHANGED');if(selfie&&(await selfieLibrary.list({characterId:scope.characterId})).version!==libraryVersion)fail('SELFIE_REFERENCES_CHANGED');check();
-   failureStage='archive';const descriptor=await scope.media.persistBytes(bytes);check();const src=await workbenchOutput(scope.workspace,descriptor,bytes,check);check();if(selfie&&(await selfieLibrary.list({characterId:scope.characterId})).version!==libraryVersion)fail('SELFIE_REFERENCES_CHANGED');check();
-   return {ok:true,status:'completed',media:{...descriptor,src},terminate:false};
-  }catch(error){if(signal.aborted)throw Object.assign(new Error(timeout.signal.aborted?'IMAGE_TIMEOUT':'IMAGE_CANCELLED'),{code:timeout.signal.aborted?'IMAGE_TIMEOUT':'IMAGE_CANCELLED'});if(selfie){const receipt=safeSelfieFailure(error?.code,{stage:failureStage});if(receipt)return receipt;}const safe=/^(IMAGE_|SELFIE_|MEDIA_|permission\.)[A-Za-z0-9_.:-]+$/.test(error?.code??'')?error.code:'IMAGE_GENERATION_FAILED';throw Object.assign(new Error(safe),{code:safe});}
+   check();if(provider?.assertCurrent?.()===false)fail('IMAGE_PROVIDER_CHANGED');if(useLibrary&&(await selfieLibrary.list({characterId:scope.characterId})).version!==libraryVersion)fail('SELFIE_REFERENCES_CHANGED');check();
+   failureStage='archive';const descriptor=await scope.media.persistBytes(bytes);check();const src=await workbenchOutput(scope.workspace,descriptor,bytes,check);check();if(useLibrary&&(await selfieLibrary.list({characterId:scope.characterId})).version!==libraryVersion)fail('SELFIE_REFERENCES_CHANGED');check();
+   // src is the validated, hash-based workbench path. The archive URL cannot
+   // be used as the source of a send_message image.
+   const sendMessage = {content: `<img src="${src}" alt="${selfie ? '角色自拍' : '生成的图片'}"/>`};
+   return {ok:true,status:'completed',media:{...descriptor,src},send_message:sendMessage,terminate:false};
+  }catch(error){if(signal.aborted)throw Object.assign(new Error(timeout.signal.aborted?'IMAGE_TIMEOUT':'IMAGE_CANCELLED'),{code:timeout.signal.aborted?'IMAGE_TIMEOUT':'IMAGE_CANCELLED'});if(selfie){const receipt=safeSelfieFailure(error?.code,{stage:failureStage});if(receipt)return receipt;}const code=error?.code;const safe=code==='MESSAGE_IMAGE_REFERENCE_INVALID'||/^(IMAGE_|SELFIE_|MEDIA_|permission\.)[A-Za-z0-9_.:-]+$/.test(code??'')?code:'IMAGE_GENERATION_FAILED';throw Object.assign(new Error(safe),{code:safe});}
   finally{clearTimeout(timer);for(const bytes of retained)bytes.fill(0);outputBytes?.fill(0);try{await transportCleanup?.();}catch{}}
  }
  return {generate};

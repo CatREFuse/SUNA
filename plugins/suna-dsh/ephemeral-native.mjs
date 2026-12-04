@@ -1,3 +1,6 @@
+import {readModelJson,modelJsonBody} from './json-transport.mjs';
+import {postRunControl} from './ephemeral-control.mjs';
+import {timingHeaders} from './stream-timing.mjs';
 import {inputBudgetFromModel} from './final-context-budget.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 // Native Responses stays native: only its final HTTP request traverses the
@@ -20,12 +23,11 @@ export function createNativeImageTransport(ctx,config,{fetchImpl=fetch}={}){
    return {[Symbol.asyncIterator](){const iterator=mainDispatch.run(scope,()=>next()[Symbol.asyncIterator]());return {next:value=>mainDispatch.run(scope,()=>iterator.next(value)),return:value=>mainDispatch.run(scope,()=>iterator.return?iterator.return(value):Promise.resolve({done:true,value})),throw:error=>mainDispatch.run(scope,()=>iterator.throw?iterator.throw(error):Promise.reject(error)),[Symbol.asyncIterator](){return this;}};}};
   });
  }
- async function control(kind,value){const response=await fetchImpl(new URL('/control/'+kind,endpoint),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(value),signal:AbortSignal.timeout(5000)});if(!response.ok){await response.body?.cancel();throw Error('Native image run binding failed');}await response.body?.cancel();}
+  const control=(kind,value)=>postRunControl(fetchImpl,endpoint,token,kind,value);
  return {
   installMainClassifier,
   supports:provider=>provider===route,
-  async start(run,request){if(request.provider!==route)return;if(!request.imageLeaseId)throw Error('Native image lease missing');const info=await ctx.llm.resolveModelInfo(request.provider,request.model);const binding={leaseId:request.imageLeaseId,runId:run.id,sessionId:run.sessionId,contextId:request.contextId,provider:request.provider,model:request.model,inputModalities:info.inputModalities,inputLimits:inputBudgetFromModel(info,{maxTokens:request.maxTokens||4096})};await control('start',binding);sessions.set(run.sessionId,binding);knownSessions.add(run.sessionId);},
-    async budgetState(run,{consumeFailure=false,dropOldestHistoryImage=false}={}){const binding=sessions.get(run.sessionId);if(binding?.runId!==run.id)return undefined;const response=await fetchImpl(new URL('/control/budget',endpoint),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({runId:run.id,sessionId:run.sessionId,consumeFailure,dropOldestHistoryImage}),signal:AbortSignal.timeout(3000)});if(!response.ok){await response.body?.cancel();throw Error('Image budget metadata unavailable');}const state=await response.json();if(!Number.isSafeInteger(state.imageTokens)||state.imageTokens<0||state.imageTokens>1000000||typeof state.inputBudgetExceeded!=='boolean')throw Error('Invalid image budget metadata');return state;},
+  async start(run,request){if(request.provider!==route)return;if(!request.imageLeaseId)throw Error('Native image lease missing');const info=await ctx.llm.resolveModelInfo(request.provider,request.model);const binding={originalProof:()=>run.originalPromptProof,leaseId:request.imageLeaseId,runId:run.id,sessionId:run.sessionId,contextId:request.contextId,provider:request.provider,model:request.model,inputModalities:info.inputModalities,inputLimits:inputBudgetFromModel(info,{provider:request.provider,model:request.model,maxTokens:request.maxTokens||4096})};await control('start',binding);sessions.set(run.sessionId,binding);knownSessions.add(run.sessionId);},
   async restrict(run){const binding=sessions.get(run.sessionId);if(binding?.runId===run.id)await control('restrict',{runId:run.id,sessionId:run.sessionId});},
   async end(run){const binding=sessions.get(run.sessionId);if(binding?.runId!==run.id)return;sessions.delete(run.sessionId);await control('end',{runId:run.id,sessionId:run.sessionId});},
   fetchFor(request){
@@ -35,10 +37,10 @@ export function createNativeImageTransport(ctx,config,{fetchImpl=fetch}={}){
     if(sessions.get(sessionId)!==binding)throw Error('Native image run ended');
     const native=new Request(input,init);
     if(native.url!=='https://api.openai.com/v1/responses'||native.method!=='POST')throw Error('Unsupported native Responses endpoint');
-    let payload;try{payload=JSON.parse(await native.text());}catch{throw Error('Invalid native Responses request');}
+    let payload;try{payload=await readModelJson(native.body);}catch{throw Error('Invalid native Responses request');}
     if(payload.model!==binding.model||!Array.isArray(payload.input))throw Error('Native Responses model binding mismatch');
     if(sessions.get(sessionId)!==binding)throw Error('Native image run ended');
-    return fetchImpl(new URL('/v1/responses',endpoint),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','x-suna-run':binding.runId,'x-suna-session':binding.sessionId,'x-suna-purpose':purpose},body:JSON.stringify({payload,headers:Object.fromEntries(native.headers)}),signal:native.signal});
+    return fetchImpl(new URL('/v1/responses',endpoint),{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','x-suna-run':binding.runId,'x-suna-session':binding.sessionId,'x-suna-purpose':purpose,...(purpose==='conversation'&&binding.originalProof()?{'x-suna-developer-proof':binding.originalProof()}:{}),...timingHeaders()},...modelJsonBody({payload,headers:Object.fromEntries(native.headers)}),signal:native.signal});
    };
   }
  };

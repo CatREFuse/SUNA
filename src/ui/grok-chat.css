@@ -1,0 +1,88 @@
+/* Grok 0.78.1 transcript geometry; namespace beats historical chat selectors. */
+.timeline.grok-timeline{--message-avatar-size:40px;--message-avatar-gap:8px;--message-avatar-slot:calc(var(--message-avatar-size) + var(--message-avatar-gap));--message-action-reserve:52px;--message-stack-limit:min(80%,560px,calc(100% - var(--message-avatar-slot) - var(--message-action-reserve)));flex:1;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;padding:0;background:var(--sand-bg-chrome,var(--bg));position:relative;scrollbar-width:thin;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:var(--sand-message-font-size,15px);line-height:var(--sand-message-line-height,22px)}
+.timeline.grok-timeline.private-timeline{--message-avatar-slot:0px}
+.timeline.grok-timeline .transcript-content{min-height:100%;padding:76px 16px calc(8px + var(--composer-mask-overlap,0px));display:flex;flex-direction:column;justify-content:flex-end;position:relative;box-sizing:border-box}
+.timeline.grok-timeline .date-divider{font-size:12px;line-height:16px;color:var(--sand-text-tertiary,var(--muted));margin:0 0 24px;text-align:center;display:block;background:none}
+.timeline.grok-timeline .message{display:block;position:relative;margin:16px 0 0;padding:0;flex:none;max-width:none;width:100%;animation:none;transform:none}
+.timeline.grok-timeline .message.same{margin-top:4px}
+.timeline.grok-timeline .message .message-inner{display:flex;align-items:flex-end;gap:var(--message-avatar-gap);width:100%;position:relative}
+.timeline.grok-timeline .message.outgoing-message .message-inner{flex-direction:row-reverse}
+.timeline.grok-timeline .message .message-avatar{width:var(--message-avatar-size);height:var(--message-avatar-size);align-self:flex-end;flex:none;margin:0}
+.timeline.grok-timeline .message.connected .message-avatar{visibility:hidden}
+.timeline.grok-timeline .message .message-body{max-width:var(--message-stack-limit);min-width:0;width:auto;flex:0 1 auto;position:relative}
+.timeline.grok-timeline .message.outgoing-message .message-body{margin-left:auto}
+.timeline.grok-timeline .message .message-meta{min-width:0;font-size:12px;line-height:16px;color:var(--sand-text-secondary,var(--muted));padding:0 12px 4px;margin:0;display:flex}
+.timeline.grok-timeline .message.outgoing-message .message-meta{justify-content:flex-end}
+.timeline.grok-timeline .message .message-meta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline.grok-timeline .message .message-bubble-row{position:relative;width:fit-content;max-width:100%;display:flex;align-items:flex-end;gap:0}
+.timeline.grok-timeline .message.outgoing-message .message-bubble-row{margin-left:auto;justify-content:flex-end}
+.timeline.grok-timeline .message .message-content{position:relative;white-space:pre-wrap;overflow-wrap:anywhere;font-size:inherit;font-weight:var(--sand-font-weight-regular,420);line-height:var(--sand-message-line-height,22px);padding:8px 12px;border-radius:18px;background-color:var(--sand-fill-bubble-agent,var(--sand-bg-elevated,var(--surface)));background-image:linear-gradient(to bottom,var(--sand-specular-secondary,transparent),transparent);box-shadow:inset 0 .5px 0 var(--sand-specular-secondary,transparent),inset 0 -.5px 0 var(--sand-specular-secondary,transparent),inset 0 0 0 .5px var(--sand-border-quaternary-translucent,var(--faint));min-width:0;color:var(--sand-text-primary,var(--text));max-width:100%}
+.timeline.grok-timeline .message.outgoing-message .message-content{--muted:var(--on-accent);background-color:var(--accent);background-image:none;color:var(--on-accent)}
+.timeline.grok-timeline .message.outgoing-message .message-content :is(.message-unavailable,.message-media-error){color:inherit}
+.timeline.grok-timeline .message.outgoing-message .message-file small{opacity:1}
+.timeline.grok-timeline .message.outgoing-message .message-content .message-text pre{background:transparent}
+/* Channel speech is accent; non-speech has its own neutral element and never matches. */
+.timeline.grok-timeline .message.channel-message.outgoing-message:not(.scheduler-thought) .message-content:not(.interaction-message):not(.media-only):not(.emoji-only){--muted:var(--on-accent);--sand-text-primary:var(--on-accent);--sand-text-secondary:var(--on-accent);background-color:var(--accent);background-image:none;color:var(--on-accent)}
+.timeline.grok-timeline .message.channel-message.outgoing-message .message-content:not(.interaction-message):not(.media-only):not(.emoji-only) :is(.message-text,.message-file,.message-unavailable,.message-media-error){color:inherit}
+
+.timeline.grok-timeline .message.same:not(.outgoing-message) .message-content{border-start-start-radius:6px}.timeline.grok-timeline .message.connected:not(.outgoing-message) .message-content{border-end-start-radius:6px}.timeline.grok-timeline .message.same.outgoing-message .message-content{border-start-end-radius:6px}.timeline.grok-timeline .message.connected.outgoing-message .message-content{border-end-end-radius:6px}
+.timeline.grok-timeline .message .message-content.media-only{padding:0;background:none;box-shadow:none;width:min(384px,100%)}
+.timeline.grok-timeline .message .message-inner:has(.message-sticker-image){container-type:inline-size}
+.timeline.grok-timeline .message .message-content:has(.message-sticker-image){--message-sticker-inline-limit:max(0px,min(40cqi,280px,calc((100cqi - var(--message-avatar-slot) - var(--message-action-reserve)) / 2)))}
+.timeline.grok-timeline .message .message-content.media-only.sticker-only{width:fit-content;max-width:min(100%,var(--message-sticker-limit))}
+.timeline.grok-timeline .message .message-content.emoji-only{font-size:32px;line-height:38px;padding:0;background:none;box-shadow:none;border-radius:0}
+.timeline.grok-timeline .message.outgoing-message .message-content:is(.media-only,.emoji-only){--muted:var(--sand-text-secondary);color:var(--sand-text-primary,var(--text))}
+.timeline.grok-timeline .message .message-time{font-size:12px;line-height:16px;position:absolute;left:calc(100% + 8px);right:auto;bottom:1px;color:var(--sand-text-tertiary,var(--muted));opacity:0;visibility:visible;pointer-events:none;white-space:nowrap;font-variant-numeric:tabular-nums;transition:none}
+.timeline.grok-timeline .message.outgoing-message .message-time{left:auto;right:calc(100% + 8px)}
+.timeline.grok-timeline .message .message-bubble-row:hover .message-time,.timeline.grok-timeline .message .message-bubble-row:focus-within .message-time{opacity:1}
+.timeline.grok-timeline .message .message-actions{position:absolute;left:calc(100% + 8px);bottom:4px;display:flex;gap:4px;opacity:0;visibility:hidden;z-index:4;transition:transform 300ms var(--spring-fast,cubic-bezier(.23,1,.32,1));}
+.timeline.grok-timeline .message .message-actions:before{content:"";position:absolute;inset:-4px -4px -4px -8px;z-index:-1}
+.timeline.grok-timeline .message.outgoing-message .message-actions{left:auto;right:calc(100% + 8px)}.timeline.grok-timeline .message.outgoing-message .message-actions:before{inset:-4px -8px -4px -4px}
+.timeline.grok-timeline .message .message-body:not(.dismissed) .message-bubble-row:hover .message-actions,.timeline.grok-timeline .message .message-body:not(.dismissed) .message-bubble-row:focus-within .message-actions{opacity:1;visibility:visible}
+.timeline.grok-timeline .message .message-actions .icon-button{width:24px;height:24px;min-width:24px;min-height:24px;border-radius:8px;padding:0;transition:background-color 120ms,color 120ms}
+.timeline.grok-timeline .message .message-bubble-row:has(.message-actions):hover .message-time,.timeline.grok-timeline .message .message-bubble-row:has(.message-actions):focus-within .message-time{opacity:0}
+.timeline.grok-timeline .message .message-footer{max-width:var(--message-stack-limit);min-width:0;margin-top:4px;overflow-wrap:anywhere}
+.timeline.grok-timeline .message.message-has-avatar .message-footer{margin-left:var(--message-avatar-slot)}
+.timeline.grok-timeline .message.outgoing-message .message-footer{margin-left:auto;text-align:right}
+.timeline.grok-timeline .message.outgoing-message.message-has-avatar .message-footer{margin-right:var(--message-avatar-slot)}
+.timeline.grok-timeline .message-footer>.inline-error,.timeline.grok-timeline .message-footer>.message-receipt{display:block;font-size:12px;line-height:16px;color:var(--sand-text-tertiary,var(--muted))}
+.timeline.grok-timeline .message-footer>.inline-error{color:var(--error)}
+.timeline.grok-timeline .timeline-round-usage{font-size:12px;margin:8px 0 0;padding:0;max-width:100%}.timeline.grok-timeline .outgoing-message .timeline-round-usage{justify-content:flex-end;text-align:right}
+/* Keep the loader aligned with bubble content, without an avatar. */
+.timeline.grok-timeline .timeline-status{font-size:14px;line-height:22px;color:var(--sand-text-secondary,var(--muted));display:flex;align-items:center;gap:var(--message-avatar-gap);margin:16px 0 0 var(--message-avatar-slot);padding:0;background:none;min-width:0}
+.timeline.grok-timeline .timeline-status.outgoing-status{margin-left:0;margin-right:var(--message-avatar-slot)}
+.timeline.grok-timeline .timeline-status.outgoing-status{flex-direction:row-reverse}
+.timeline.grok-timeline .timeline-status .status-content{display:flex;align-items:center;gap:12px;min-width:0;max-width:min(100%,560px);min-height:var(--message-avatar-size)}
+.timeline.grok-timeline .timeline-status.outgoing-status .status-content{flex-direction:row-reverse;text-align:right}
+.timeline.grok-timeline .timeline-status .status-copy{display:block;min-width:0;overflow-wrap:anywhere}
+.timeline.grok-timeline .timeline-status.outgoing-status .status-copy{text-align:right}
+.timeline.grok-timeline .processing-label{color:var(--sand-text-secondary,var(--muted))}
+.timeline.grok-timeline .message-action-status{font-size:12px;color:var(--sand-text-tertiary,var(--muted));margin:8px 0 0}
+.timeline.grok-timeline .scheduler-thought{display:block}.timeline.grok-timeline .scheduler-thought .message-body{position:relative}.timeline.grok-timeline .scheduler-thought-source{font-size:12px;color:var(--sand-text-secondary,var(--muted));margin:0 0 4px}.timeline.grok-timeline .scheduler-thought-bubble{position:relative;border:0;border-radius:18px;box-sizing:border-box;padding:8px 12px;font-size:var(--sand-message-font-size,15px);line-height:var(--sand-message-line-height,22px);color:var(--sand-text-secondary,var(--muted));background:var(--sand-fill-bubble-agent,var(--sand-bg-elevated,var(--surface)));white-space:pre-wrap;overflow-wrap:anywhere}.timeline.grok-timeline .scheduler-thought-time{font-size:12px;color:var(--sand-text-tertiary,var(--muted));line-height:16px}.timeline.grok-timeline .scheduler-decision{margin:12px 0 0;display:grid;gap:8px}.timeline.grok-timeline .scheduler-decision>div{display:grid;grid-template-columns:90px 1fr;gap:8px}.timeline.grok-timeline .scheduler-decision dt{font-weight:var(--sand-font-weight-regular,420)}.timeline.grok-timeline .scheduler-decision dd{margin:0;overflow-wrap:anywhere}.timeline.grok-timeline .scheduler-decision ul{margin:0;padding-left:16px}.timeline.grok-timeline .scheduler-decision-missing{margin:8px 0 0;font-size:12px}
+@media(max-width:700px){.timeline.grok-timeline .transcript-content{padding-top:72px;padding-inline:12px}.timeline.grok-timeline{--message-action-reserve:44px}.timeline.grok-timeline .message .message-actions{left:auto;right:0;bottom:calc(100% + 4px);padding:4px;background:var(--sand-bg-elevated,var(--surface));border:.5px solid var(--sand-border-secondary-translucent,var(--faint));border-radius:12px}.timeline.grok-timeline .message.outgoing-message .message-actions{left:0;right:auto}.timeline.grok-timeline .message .message-actions:before,.timeline.grok-timeline .message.outgoing-message .message-actions:before{inset:-8px}}
+@media(prefers-reduced-motion:reduce){.timeline.grok-timeline .message .message-actions{transition:none}.timeline.grok-timeline .processing-label{animation:none;background:none;color:var(--sand-text-secondary,var(--muted))}}
+
+/* Non-speech: one detached dot, with a transparent subtraction on both surfaces. */
+.timeline.grok-timeline .scheduler-thought{--message-avatar-gap:20px}
+.timeline.grok-timeline .scheduler-thought .message-inner{align-items:flex-end}
+.timeline.grok-timeline .scheduler-thought .message-body{margin-bottom:0}
+.timeline.grok-timeline .scheduler-thought-dot{position:absolute;left:-18px;bottom:0;width:16px;height:16px;border-radius:50%;background:var(--sand-fill-bubble-agent,var(--sand-bg-elevated,var(--surface)));pointer-events:none}
+.timeline.grok-timeline .scheduler-thought.outgoing-message .scheduler-thought-dot{left:auto;right:-18px}
+.timeline.grok-timeline .scheduler-thought-bubble{--thought-cut-x:-10px;mask-image:radial-gradient(circle 12px at var(--thought-cut-x) calc(100% - 8px),transparent 11.5px,#000 12px)}
+.timeline.grok-timeline .scheduler-thought.outgoing-message .scheduler-thought-bubble{--thought-cut-x:calc(100% + 10px)}
+.timeline.grok-timeline .scheduler-thought .message-avatar{--thought-cut-x:calc(100% + 10px);mask-image:radial-gradient(circle 12px at var(--thought-cut-x) calc(100% - 8px),transparent 11.5px,#000 12px)}
+.timeline.grok-timeline .scheduler-thought.outgoing-message .message-avatar{--thought-cut-x:-10px}
+.timeline.grok-timeline .scheduler-thought-text{margin:0}
+
+.timeline.grok-timeline .message .outgoing-status-line{font-size:12px;line-height:16px;font-weight:400;color:var(--sand-text-secondary);text-align:right}
+.timeline.grok-timeline .message .incoming-role-receipt{text-align:left}
+
+/* Center the communication entry against the transcript, including both avatar lanes. */
+.timeline.grok-timeline .role-communication-row .message-inner{justify-content:center}
+.timeline.grok-timeline .message.role-communication-row .message-body{max-width:100%;margin-inline:auto}
+.timeline.grok-timeline .role-communication-row .message-content.interaction-message{width:auto;padding:0;background:transparent;box-shadow:none}
+
+/* Explicit Hook Message secondary line on user side (no bubble chrome). */
+.timeline.grok-timeline .message.hook-message-row{margin-top:8px}
+.timeline.grok-timeline .message.hook-message-row .message-inner{justify-content:flex-end;align-items:center}
+.timeline.grok-timeline .message.hook-message-row .hook-message-line{margin:0;padding:2px 4px;max-width:var(--message-stack-limit);font-size:12px;line-height:16px;font-weight:var(--sand-font-weight-regular,420);color:var(--sand-text-secondary,var(--muted));text-align:right;white-space:pre-wrap;overflow-wrap:anywhere}

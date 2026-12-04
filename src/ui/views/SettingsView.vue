@@ -13,12 +13,14 @@ import Icon from '../components/Icon.vue'
 import PromptsView from './PromptsView.vue'
 import ModelSettings from '../components/ModelSettings.vue'
 import SettingsGroup from '../components/SettingsGroup.vue'
+import BehaviorSettings from '../components/BehaviorSettings.vue'
 import PersonalAvatarSettings from '../components/PersonalAvatarSettings.vue'
 import AccentColorPicker from '../components/AccentColorPicker.vue'
 import {normalizeAccent,isAccentColor,isAccentTextMode,normalizeAccentTextMode} from '../accent-color.mjs'
 import GroupSchedulerSettings from '../components/GroupSchedulerSettings.vue'
 import SearchSettings from '../components/SearchSettings.vue'
 import RuntimeNativeTools from '../components/RuntimeNativeTools.vue'
+import HookSettings from '../components/HookSettings.vue'
 const props=defineProps<{state:Snapshot;runtime:RuntimeStatus;active:boolean;externalNavigation?:boolean;navigationTab?:SettingsPageId;target?:{requestId:number;value:SettingsTarget}}>(),emit=defineEmits<{refresh:[];error:[unknown];notice:[string];diagnostics:[];tabChange:[tab:SettingsPageId];roleTarget:[target:RoleSettingsTarget]}>()
 type SettingsTab=SettingsPageId
 const settingsTab=ref<SettingsTab>('appearance'),settingsContent=ref<HTMLElement>()
@@ -129,9 +131,11 @@ async function checkUpdate(){if(runtimeToolsBusy.value)return;busy.value='check'
 async function chooseExternal(){if(runtimeToolsBusy.value||busy.value)return;busy.value='external';try{const result=await window.sandbook?.chooseRuntimeConnection();if(result){emit('refresh');emit('notice','已连接外部 DSH')}}catch(e){emit('error',e)}finally{busy.value=''}}
 async function installExternal(){if(runtimeToolsBusy.value||busy.value)return;busy.value='install-plugin';try{const result=await window.sandbook?.installRuntimePlugin();if(result)emit('notice','桥接插件已安装')}catch(e){emit('error',e)}finally{busy.value=''}}
 async function gui(){if(runtimeToolsBusy.value||busy.value)return;if(window.sandbook){busy.value='gui';try{await window.sandbook.openRuntimeGui()}catch(e){emit('error',e)}finally{busy.value=''}}else{const result=await action('gui');if(result?.url)window.open(result.url,'_blank','noopener,noreferrer')}}
+const promptsVisited=ref(false)
+watch(()=>props.active&&settingsTab.value==='prompts',active=>{if(active)promptsVisited.value=true},{immediate:true,flush:'sync'})
 </script>
 <template>
-  <section class="page-view settings-page business-page">
+  <section class="page-view settings-page grok-business">
     <ResizableSidebar v-if="!externalNavigation" class="settings-sidebar-frame" name="设置导航" storage-key="settings" :width="198" :min="156" :max="360"><aside class="settings-sidebar">
       <h1>设置</h1>
       <nav aria-label="设置分类">
@@ -153,6 +157,8 @@ async function gui(){if(runtimeToolsBusy.value||busy.value)return;if(window.sand
         <RuntimeNativeTools class="settings-runtime-tools" :developer="state.settings.developerMode" :active="active&&settingsTab==='runtime'" :runtime="runtime" :disabled="Boolean(busy)" @busy="runtimeToolsBusy=$event" @refresh="emit('refresh')" @notice="emit('notice',$event)"/>
         <SettingsGroup title="外部连接"><div class="runtime-connection"><details class="disclosure"><summary>连接其他 DSH<Icon class="disclosure-arrow" name="down" :size="14"/></summary><p class="functional-note">在目标 DSH 安装桥接插件，再选择生成的 connection.json。</p><div class="external-connect"><div v-if="native" class="button-row"><button class="button" :disabled="Boolean(busy)||runtimeToolsBusy" @click="chooseExternal"><Icon name="folder" :size="16"/>选择连接文件</button><button class="button" :disabled="Boolean(busy)||runtimeToolsBusy" @click="installExternal"><Icon name="plugin" :size="16"/>安装桥接插件</button></div><template v-else><label class="field">连接文件路径<input v-model="discoveryFile" placeholder="/…/connection.json"/></label><button class="button" :disabled="!discoveryFile.trim()||Boolean(busy)||runtimeToolsBusy" @click="action('external',{discoveryFile},'已切换到外部 DSH')"><Icon name="plug" :size="16"/>连接</button></template><div class="button-row"><button v-if="runtime.mode==='external'" class="button" :disabled="Boolean(busy)||runtimeToolsBusy" @click="action('bundled',{},'已切回内置 DSH')"><Icon name="terminal" :size="16"/>使用内置 DSH</button><a class="button" href="/api/runtime/plugin" download><Icon name="download" :size="15"/>下载插件</a></div></div><details v-if="!native" class="disclosure"><summary>安装到指定目录<Icon class="disclosure-arrow" name="down" :size="14"/></summary><div class="bridge-form"><label class="field">DSH_HOME<input v-model="dshHome" placeholder="目标 DSH 数据目录"/></label><label class="field">Profile<input v-model="profileName"/></label><button class="button" :disabled="!dshHome.trim()||!profileName.trim()||Boolean(busy)||runtimeToolsBusy" @click="action('install-plugin',{dshHome,profileName},'桥接插件已安装')"><Icon name="download" :size="16"/>安装</button></div></details></details></div></SettingsGroup>
       </div></section>
+      <HookSettings v-show="settingsTab==='hooks'" :active="active&&settingsTab==='hooks'"/>
+      <BehaviorSettings v-show="settingsTab==='behavior'" :settings="state.settings" @refresh="emit('refresh')" @notice="emit('notice',$event)"/>
       <section v-show="settingsTab==='background'" class="settings-group" aria-label="后台任务"><form class="group-content background-form" @submit.prevent="saveBackground">
         <SettingsGroup title="任务计划">
           <div class="settings-card-row"><label for="background-enabled">自动后台任务</label><ToggleSwitch id="background-enabled" v-model="backgroundForm.enabled" aria-label="自动后台任务" :disabled="Boolean(busy)"/></div>
@@ -167,8 +173,8 @@ async function gui(){if(runtimeToolsBusy.value||busy.value)return;if(window.sand
       <p v-show="settingsTab==='appearance'" class="version-caption">沙之书 {{appVersion}}</p>
       </div>
     </section>
-    <PromptsView id="settings-prompts" v-show="settingsTab==='prompts'" class="settings-prompts" :state="state" :active="active&&settingsTab==='prompts'" :prompt-target="promptTarget" :global-only="true" title="系统提示词" :aria-labelledby="externalNavigation?'management-settings-prompts-nav':'settings-prompts-nav'" @refresh="emit('refresh')" @error="emit('error',$event)" @notice="emit('notice',$event)"/>
+    <PromptsView v-if="promptsVisited" id="settings-prompts" v-show="settingsTab==='prompts'" class="settings-prompts" :state="state" :active="active&&settingsTab==='prompts'" :prompt-target="promptTarget" :global-only="true" title="系统提示词" :aria-labelledby="externalNavigation?'management-settings-prompts-nav':'settings-prompts-nav'" @refresh="emit('refresh')" @error="emit('error',$event)" @notice="emit('notice',$event)"/>
     </div>
   </section>
 </template>
-<style src="../business-components.css"></style>
+<style src="../grok-business.css"></style>

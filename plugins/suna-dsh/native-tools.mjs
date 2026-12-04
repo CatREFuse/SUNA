@@ -10,6 +10,7 @@ const row=(id,module,config)=>({id,name:module,...(config?{config}:{})});
 const family=(id,modules,names)=>({id,modules,names});
 const families=[
   family('fs',[row('fs','@deepseek-ai/dsh-tool-fs')],['read','write','edit','read_image']),
+  family('list-directory',[row('list-directory',new URL('./native-read-directory.mjs',import.meta.url).href)],['list_directory']),
   family('fs-search',[row('fs-search','@deepseek-ai/dsh-tool-fs-search')],['glob','grep']),
   family('str-replace',[row('str-replace','@deepseek-ai/dsh-tool-str-replace-editor')],['str_replace_editor']),
   family('bash',[row('bash','@deepseek-ai/dsh-tool-bash',{enableRunInBackground:false,promoteOnTimeout:false})],['bash']),
@@ -99,7 +100,7 @@ export function createNativeToolCatalog(ctx,{runtimeVersion='',pluginVersion='',
         const schema=schemas.find(item=>item.name===toolName),registered=!!schema;
         const available=registered&&executable.has(toolName)&&!clientNames.has(toolName)&&toolName!=='run_code';
         const backendReason=typeof execution?.reasonFor==='function'?execution.reasonFor(toolName):undefined;
-        const value={name:toolName,description:description(schema?.description),schemaDigest:registered?digest(schema):null,origin:group.modules.map(module=>module.name).join(', ')||'@deepseek-ai/dsh-tools',declared:true,registered,enableAllowed:available,available,reason:toolName==='run_code'?'native.transport_reserved':clientNames.has(toolName)?'native.client_owned':available?null:backendReason??(registered?(execution?.reason||(typeof executionCapabilities==='function'?'native.execution_backend_unavailable':'native.execution_not_connected')):failure)};
+        const value={name:toolName,description:description(schema?.description),schemaDigest:registered?digest(schema):null,origin:toolName==='list_directory'?'@suna/dsh-bridge':group.modules.map(module=>module.name).join(', ')||'@deepseek-ai/dsh-tools',declared:true,registered,enableAllowed:available,available,reason:toolName==='run_code'?'native.transport_reserved':clientNames.has(toolName)?'native.client_owned':available?null:backendReason??(registered?(execution?.reason||(typeof executionCapabilities==='function'?'native.execution_backend_unavailable':'native.execution_not_connected')):failure)};
         const previous=found.get(toolName);
         // Prefer the fresh executor over a duplicate persistent variant, unless
         // only the latter actually registered. No duplicate names reach the UI.

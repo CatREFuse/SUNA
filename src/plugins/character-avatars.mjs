@@ -13,28 +13,35 @@ function mime(bytes){
 // The caller checks the plugin's role binding. URLs come exclusively from the
 // stored character, never an iframe-supplied URL, path or remote fetch.
 export function createCharacterAvatars({uiDir,resolveAsset,resolveMedia}={}){
-  return {async get(character){
+  async function read(character){
     const url=character?.avatarUrl;
-    if(typeof url!=='string'||url.length>500||/[?#%\\\0]/.test(url))return {dataUrl:null};
+    if(typeof url!=='string'||url.length>500||/[?#%\\\0]/.test(url))return null;
     let filename;
     try{
       if(/^\/characters\/[A-Za-z0-9_-]+\.(png|jpe?g|gif|webp)$/.test(url)&&uiDir){
         const root=await realpath(path.join(uiDir,'characters'));
         filename=await realpath(path.join(uiDir,url.slice(1)));
-        if(!filename.startsWith(root+path.sep))return {dataUrl:null};
+        if(!filename.startsWith(root+path.sep))return null;
       }else if(/^\/media-local\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(url)&&resolveMedia){filename=await resolveMedia(url.slice('/media-local/'.length));}
       else if(/^\/assets-local\/[A-Za-z0-9_./-]+\.(png|jpe?g|gif|webp)$/.test(url)&&!url.split('/').includes('..')&&resolveAsset){filename=await resolveAsset(url);}
-      else return {dataUrl:null};
+      else return null;
       const file=await open(filename,'r');
       try{
-        const info=await file.stat();if(!info.isFile()||info.size>MAX_BYTES)return {dataUrl:null};
+        const info=await file.stat();if(!info.isFile()||info.size>MAX_BYTES)return null;
         // Bound reads even if a concurrently replaced/growing file disagrees
         // with the earlier stat; no SVG/HTML or arbitrary binary is projected.
         const bytes=Buffer.alloc(MAX_BYTES+1);const {bytesRead}=await file.read(bytes,0,bytes.length,0);
-        if(bytesRead>MAX_BYTES)return {dataUrl:null};
+        if(bytesRead>MAX_BYTES)return null;
         const data=bytes.subarray(0,bytesRead),type=mime(data);
-        return {dataUrl:type?`data:${type};base64,${data.toString('base64')}`:null};
+        if(!type){bytes.fill(0);return null;}
+        return {data,mime:type};
       }finally{await file.close();}
-    }catch(error){if(['ENOENT','ENOTDIR','EACCES'].includes(error.code))return {dataUrl:null};throw error;}
+    }catch(error){if(['ENOENT','ENOTDIR','EACCES'].includes(error.code))return null;throw error;}
+  }
+  return {read,async get(character){
+    const image=await read(character);
+    if(!image)return {dataUrl:null};
+    try{return {dataUrl:`data:${image.mime};base64,${image.data.toString('base64')}`};}
+    finally{image.data.fill(0);}
   }};
 }

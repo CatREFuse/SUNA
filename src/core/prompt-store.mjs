@@ -55,6 +55,15 @@ export function promptKey({ characterId, scope = 'runtime', name = 'system' } = 
   return `${characterId ?? '*'}:${scope}:${name}`;
 }
 
+/** The same published/role fallback applies to live reads and window projections. */
+export function publishedPrompt(descriptor, readByKey) {
+  const own = readByKey(promptKey(descriptor));
+  if (own?.revision > 0) return own;
+  if (!descriptor.characterId) return null;
+  const global = readByKey(promptKey({ ...descriptor, characterId: undefined }));
+  return global?.revision > 0 ? global : null;
+}
+
 /** Inject the existing synchronous SQLite entity repository; this module owns no service lifecycle. */
 export function createPromptStore({ read, list, put, transaction, db, clock = () => new Date().toISOString(), requireOpen = () => {}, requireCharacter, emit = () => {}, log = () => {}, validate = validatePrompt } = {}) {
   if (![read, list, put, transaction].every(value => typeof value === 'function') || !db?.prepare || !db?.exec) throw new TypeError('Prompt store requires read/list/put/transaction/db');
@@ -71,11 +80,7 @@ export function createPromptStore({ read, list, put, transaction, db, clock = ()
     return { ...result, key };
   }
   function promptHead(input = {}) {
-    const descriptor = identity(input), own = read('prompt', descriptor.key);
-    if (own && own.revision > 0) return own;
-    if (!descriptor.characterId) return null;
-    const global = read('prompt', promptKey({ ...descriptor, characterId: undefined }));
-    return global?.revision > 0 ? global : null;
+    return publishedPrompt(identity(input), key => read('prompt', key));
   }
   function touchConfig(patch = {}) {
     return put('meta', 'prompt-config', { ...read('meta', 'prompt-config'), ...patch });

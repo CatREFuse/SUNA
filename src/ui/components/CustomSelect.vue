@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends string | number | boolean">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,useId,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,ref,useId,watch} from 'vue'
 import Icon from './Icon.vue'
 
 defineOptions({inheritAttrs:false})
@@ -51,14 +51,24 @@ function pointer(event:PointerEvent){const target=event.target as Node;if(opened
 function reposition(event?:Event){if(opened.value&&!(event?.target instanceof Node&&menu.value?.contains(event.target)))place()}
 watch(()=>props.disabled,disabled=>{if(disabled)close()})
 watch(()=>props.options,()=>{if(opened.value&&!props.options[active.value])void highlight(enabled()[0]??-1)})
-onMounted(()=>{document.addEventListener('pointerdown',pointer,true);window.addEventListener('resize',reposition);document.addEventListener('scroll',reposition,true)})
-onBeforeUnmount(()=>{close();document.removeEventListener('pointerdown',pointer,true);window.removeEventListener('resize',reposition);document.removeEventListener('scroll',reposition,true)})
+watch(opened,(open,_,cleanup)=>{
+  if(!open)return
+  document.addEventListener('pointerdown',pointer,true)
+  document.addEventListener('scroll',reposition,true)
+  window.addEventListener('resize',reposition)
+  cleanup(()=>{
+    document.removeEventListener('pointerdown',pointer,true)
+    document.removeEventListener('scroll',reposition,true)
+    window.removeEventListener('resize',reposition)
+  })
+},{flush:'sync'})
+onBeforeUnmount(()=>close())
 </script>
 
 <template>
   <span class="custom-select" :class="{'is-disabled':disabled}">
-    <button ref="button" v-bind="$attrs" type="button" class="select-trigger" role="combobox" aria-haspopup="listbox" :aria-expanded="opened" :aria-controls="id" :aria-activedescendant="opened&&active>=0?`${id}-${active}`:undefined" :disabled="disabled" @click="opened?close():open()" @keydown="keydown"><Icon v-if="selectedIcon" :name="selectedIcon" :size="16"/><span class="select-label">{{label}}</span><Icon name="down" :size="16"/></button>
-    <div :id="id" ref="menu" class="select-menu" role="listbox" popover="manual" :aria-label="String($attrs['aria-label']??'选项')" :style="position" @keydown="keydown">
+    <button ref="button" v-bind="$attrs" type="button" class="select-trigger" role="combobox" aria-haspopup="listbox" :aria-expanded="opened" :aria-controls="opened?id:undefined" :aria-activedescendant="opened&&active>=0?`${id}-${active}`:undefined" :disabled="disabled" @click="opened?close():open()" @keydown="keydown"><Icon v-if="selectedIcon" :name="selectedIcon" :size="16"/><span class="select-label">{{label}}</span><Icon name="down" :size="16"/></button>
+    <div v-if="opened" :id="id" ref="menu" class="select-menu" role="listbox" popover="manual" :aria-label="String($attrs['aria-label']??'选项')" :style="position" @keydown="keydown">
       <div v-for="(option,index) in options" :id="`${id}-${index}`" :key="index" role="option" :aria-selected="Object.is(option.value,modelValue)" :aria-disabled="option.disabled||undefined" :data-option-index="index" :class="['select-option',{active:index===active,disabled:option.disabled}]" @pointermove="!option.disabled&&(active=index)" @pointerdown.prevent @click.stop="choose(index)"><Icon v-if="option.icon||icon" :name="option.icon||icon!" :size="16"/><span class="select-label">{{option.label}}</span><Icon v-if="Object.is(option.value,modelValue)" name="check" :size="16"/></div>
       <div v-if="!options.length" class="select-empty">无可选项</div>
     </div>

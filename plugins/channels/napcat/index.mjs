@@ -1,14 +1,35 @@
 import { createHash, createHmac } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { endpoint, header, sameSecret, jsonRequest } from '../_shared/runtime.mjs';
+import { endpoint, header, sameSecret, jsonRequest, sleep } from '../_shared/runtime.mjs';
 
-const WEBUI_ACTIONS = new Set(['get_status', 'get_login_info', 'get_friend_list', 'get_group_list', 'get_group_member_list', 'get_msg', 'get_forward_msg', 'get_image', 'get_file', 'send_msg', 'send_private_msg', 'send_group_msg']);
+const WEBUI_ACTIONS = new Set(['set_input_status', 'get_status', 'get_login_info', 'get_friend_list', 'get_friend_msg_history', 'get_group_list', 'get_group_member_list', 'get_group_member_info', 'get_msg', 'get_forward_msg', 'fetch_ptt_text', 'get_group_file_url', 'get_private_file_url', 'get_image', 'get_file', 'send_msg', 'send_private_msg', 'send_group_msg']);
 const MEDIA_ACTIONS = new Set(['get_image', 'get_file']);
 const SEND_ACTIONS = new Set(['send_msg', 'send_private_msg', 'send_group_msg']);
-const IDENTITY_READ_ACTIONS = new Set(['get_forward_msg', 'get_group_member_list']);
+const IDENTITY_CHECKED_ACTIONS = new Set(['set_input_status', 'get_friend_msg_history','get_msg','get_forward_msg','fetch_ptt_text', 'get_group_member_list', 'get_group_member_info','get_group_file_url','get_private_file_url']);
 const validId = value => (typeof value === 'string' && value.length > 0 && value.length < 256) || (typeof value === 'number' && Number.isSafeInteger(value));
 const fileError = code => Object.assign(new Error(code), { code });
 const uncertainFile = () => Object.assign(fileError('NAPCAT_FILE_DELIVERY_UNCERTAIN'), { deliveryUncertain: true });
+function actionFailure(action,result) {
+  const retcode=Number(result?.retcode);
+  const detail=[result?.message,result?.wording].filter(value=>typeof value==='string').map(value=>value.trim());
+  if(action==='get_msg'&&result?.status==='failed'&&Number.isFinite(retcode)&&retcode!==0&&
+    detail.some(value=>value==='消息不存在'||value==='消息不存在或已被撤回'))
+    return fileError('NAPCAT_MESSAGE_NOT_FOUND');
+  if(action==='fetch_ptt_text'&&result?.status==='failed'&&Number.isFinite(retcode)&&retcode!==0&&
+    detail.includes('获取语音转文字结果失败'))
+    return fileError('NAPCAT_PTT_NOT_READY');
+  return new Error(`NAPCAT_ACTION_FAILED_${Number.isFinite(retcode)&&retcode!==0?retcode:'UNKNOWN'}`);
+}
+function withNativeCitation(params) {
+  if (!Object.hasOwn(params ?? {}, 'citation')) return params;
+  const {citation, ...native} = params;
+  const id = citation?.messageId;
+  if (!citation || typeof citation !== 'object' || Array.isArray(citation) || Object.keys(citation).length !== 1 ||
+      typeof id !== 'string' || !/^-?\d{1,20}$/u.test(id) || !Array.isArray(native.message) ||
+      Object.hasOwn(native, 'reply_to') || native.message.some(segment => segment?.type === 'reply'))
+    throw fileError('NAPCAT_CITATION_INVALID');
+  return {...native, message:[{type:'reply',data:{id}},...native.message], reply_to:id};
+}
 function fileParams(action, input) {
   // Snapshot only JSON data. Never evaluate getters or keep caller-owned objects
   // across the asynchronous identity check.
@@ -52,6 +73,7 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
   let socket, stopped = true, retry, attempts = 0, credential = '', generation = 0, authenticatedIdentity = '', cancelPending, connectionAbort;
   const request = async (action, params = {}) => {
     const requestGeneration = generation;
+    if (SEND_ACTIONS.has(action)) params = withNativeCitation(params);
     if (SEND_ACTIONS.has(action) && Array.isArray(params?.message) && params.message.some(segment => segment?.type === 'file')) {
       params = fileParams(action, params);
       const url = transport === 'http' ? base : endpoint(config.webuiUrl);
@@ -80,6 +102,17 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
       if (!validId(result.data?.message_id) || /[\x00-\x20\x7f]/.test(String(result.data.message_id))) throw uncertainFile();
       return {...result,retcode:0};
     }
+    if (action === 'get_group_file_url' || action === 'get_private_file_url') {
+      const group=action==='get_group_file_url';
+      if(!params||typeof params!=='object'||Object.keys(params).length!==(group?2:1)||!Object.hasOwn(params,'file_id')||typeof params.file_id!=='string'||!/^[-A-Za-z0-9_+=./:]{1,4096}$/.test(params.file_id)||group&&!/^\d{1,20}$/.test(params.group_id))throw new Error('NAPCAT_MEDIA_PARAMS_INVALID');
+      params={file_id:params.file_id,...(group?{group_id:String(params.group_id)}:{})};
+    }
+    if (action === 'set_input_status') {
+      if (!params || Object.keys(params).length !== 2 || typeof params.user_id !== 'string' ||
+          !/^[1-9]\d{0,19}$/.test(params.user_id) || params.event_type !== 1) throw fileError('NAPCAT_TYPING_PARAMS_INVALID');
+      if (stopped) throw fileError('NAPCAT_NOT_CONNECTED');
+      params = {user_id: params.user_id, event_type: 1};
+    }
     if (action === 'get_forward_msg') {
       if (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length !== 1 || !Object.hasOwn(params, 'message_id') || !validId(params.message_id) || /[\x00-\x20\x7f]/.test(String(params.message_id))) throw new Error('NAPCAT_FORWARD_PARAMS_INVALID');
       params = { message_id: String(params.message_id) };
@@ -90,7 +123,20 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
       params = { group_id: String(params.group_id), ...(params.no_cache !== undefined ? { no_cache: params.no_cache } : {}) };
       if (stopped) throw new Error('NAPCAT_NOT_CONNECTED');
     }
-    if (IDENTITY_READ_ACTIONS.has(action) && transport === 'http') {
+    if (action === 'get_group_member_info') {
+      if (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).some(key => !['group_id','user_id','no_cache'].includes(key)) ||
+          !validId(params.group_id) || !validId(params.user_id) || !/^\d{1,20}$/.test(String(params.group_id)) || !/^\d{1,20}$/.test(String(params.user_id)) || params.no_cache !== true)
+        throw new Error('NAPCAT_MEMBER_PARAMS_INVALID');
+      params = {group_id:String(params.group_id),user_id:String(params.user_id),no_cache:true};
+      if (stopped) throw new Error('NAPCAT_NOT_CONNECTED');
+    }
+    if (action === 'get_friend_msg_history') {
+      const userId=String(params?.user_id??'');
+      if (!/^\d{5,20}$/.test(userId)||!Number.isSafeInteger(params?.count)||params.count<1||params.count>4) throw new Error('NAPCAT_PRIVATE_HISTORY_PARAMS_INVALID');
+      const numericId=Number(userId);
+      params={user_id:Number.isSafeInteger(numericId)?numericId:userId,count:params.count,disable_get_url:true,parse_mult_msg:false};
+    }
+    if (IDENTITY_CHECKED_ACTIONS.has(action) && transport === 'http') {
         const identity = await request('get_login_info');
         const expected = String(config.expectedSelfId || authenticatedIdentity || '');
         if (!validId(identity.data?.user_id)) throw new Error('NAPCAT_NOT_LOGGED_IN');
@@ -109,29 +155,68 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
       if (!WEBUI_ACTIONS.has(action)) throw new Error('NAPCAT_WEBUI_ACTION_UNSUPPORTED');
       if (Buffer.byteLength(JSON.stringify({action,params}), 'utf8') > 100 * 1024) throw Object.assign(new Error('NapCat WebUI 请求超过 100 KiB；远程图片请改用 OneBot HTTP 连接'), {code:'NAPCAT_WEBUI_PAYLOAD_TOO_LARGE'});
       const run = generation;
-      if (SEND_ACTIONS.has(action) || MEDIA_ACTIONS.has(action) || IDENTITY_READ_ACTIONS.has(action)) {
+      if (SEND_ACTIONS.has(action) || MEDIA_ACTIONS.has(action) || IDENTITY_CHECKED_ACTIONS.has(action)) {
         if (stopped) throw new Error('NAPCAT_NOT_CONNECTED');
         await webuiIdentity();
         if (stopped || run !== generation) throw new Error('NAPCAT_NOT_CONNECTED');
       }
       const result = await webui('/Debug/call', { action, params });
-      if (IDENTITY_READ_ACTIONS.has(action) && (stopped || run !== generation)) throw new Error('NAPCAT_NOT_CONNECTED');
-      if (result?.status !== 'ok' || Number(result?.retcode) !== 0) throw new Error(`NAPCAT_ACTION_FAILED_${Number.isFinite(Number(result?.retcode)) ? Number(result.retcode) : 'UNKNOWN'}`);
+      if (IDENTITY_CHECKED_ACTIONS.has(action) && (stopped || run !== generation)) throw new Error('NAPCAT_NOT_CONNECTED');
+      if (result?.status !== 'ok' || Number(result?.retcode) !== 0) throw actionFailure(action,result);
       if (SEND_ACTIONS.has(action) && !validId(result.data?.message_id)) throw new Error('NAPCAT_SEND_RECEIPT_MISSING');
       return { ...result, retcode: 0 };
     }
     const result = await jsonRequest(fetch, new URL(action, `${base.href.replace(/\/$/, '')}/`), { body: params, headers: config.accessToken ? { authorization: `Bearer ${config.accessToken}` } : {} });
-    if (IDENTITY_READ_ACTIONS.has(action) && (stopped || requestGeneration !== generation)) throw new Error('NAPCAT_NOT_CONNECTED');
-    if (result.status !== 'ok' || Number(result.retcode) !== 0) throw new Error(`NAPCAT_ACTION_FAILED_${Number(result.retcode) || 'UNKNOWN'}`);
+    if (IDENTITY_CHECKED_ACTIONS.has(action) && (stopped || requestGeneration !== generation)) throw new Error('NAPCAT_NOT_CONNECTED');
+    if (result.status !== 'ok' || Number(result.retcode) !== 0) throw actionFailure(action,result);
     return result;
   };
+  async function execute(action, params) {
+    if(action!=='fetch_ptt_text')return request(action,params);
+    const id=params?.message_id;
+    if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).length!==1||!Object.hasOwn(params,'message_id')||
+       !validId(id)||!/^-?[1-9]\d{0,19}$/.test(String(id)))throw new Error('NAPCAT_PTT_PARAMS_INVALID');
+    const voice={message_id:String(id)};
+    if(stopped)throw new Error('NAPCAT_NOT_CONNECTED');
+    const run=generation, signal=connectionAbort?.signal;
+    // NTQQ can acknowledge conversion before the new text reaches the message.
+    // Retry only that condition, using the same connection and original ID.
+    for(const delay of [500,1500]){
+      try{return await request(action,voice);}
+      catch(error){if(error.code!=='NAPCAT_PTT_NOT_READY')throw error;}
+      await sleep(delay,signal);
+      if(stopped||generation!==run)throw new Error('NAPCAT_NOT_CONNECTED');
+    }
+    return request(action,voice);
+  }
   const accept = event => { if (!event?.post_type) return; if (transport === 'webui-action' && (!authenticatedIdentity || String(event.self_id) !== authenticatedIdentity)) return; emit(event); };
+  // Only fixed adapter error classes enter diagnostics. Never log event contents.
+  const eventErrors = new Map();
+  function noteInvalidEvent(stage,code) {
+    const key = stage + '/' + code, now = Date.now(), previous = eventErrors.get(key);
+    if (previous && now - previous.last < 60_000) { previous.suppressed++; return; }
+    log('invalid_event',{stage,code,suppressed:previous?.suppressed??0});
+    eventErrors.set(key,{last:now,suppressed:0});
+  }
+  function receiveEvent(data, preserveIds) {
+    const text=String(data);
+    if (text.length > 1024 * 1024) {noteInvalidEvent('decode','EVENT_TOO_LARGE');return;}
+    let event;
+    try {
+      event=JSON.parse(preserveIds?text.replace(/("(?:message_id|seq|msg_seq)"\s*:\s*)(-?\d{16,})(?=\s*[,}])/g,'$1"$2"'):text);
+    } catch {noteInvalidEvent('decode','INVALID_JSON');return;}
+    try {accept(event);}
+    catch (error) {
+      const known=['ONEBOT_EVENT_INVALID','ONEBOT_MESSAGE_INVALID','ONEBOT_SEGMENTS_INVALID'];
+      noteInvalidEvent('dispatch',known.includes(error?.message)?error.message:'EVENT_HANDLER_FAILED');
+    }
+  }
   function openSocket(run) {
     if (stopped || run !== generation) return;
     const url = endpoint(config.eventUrl, { websocket: true }); if (config.accessToken) url.searchParams.set('access_token', config.accessToken);
     socket = new WebSocket(url.href);
     socket.addEventListener('open', () => { if (stopped || run !== generation) return; attempts = 0; reportStatus('connected'); });
-    socket.addEventListener('message', ({ data }) => { if (stopped || run !== generation) return; try { if (String(data).length > 1024 * 1024) return; accept(JSON.parse(String(data))); } catch { log('invalid_event'); } });
+    socket.addEventListener('message', ({ data }) => { if (stopped || run !== generation) return; receiveEvent(data,false); });
     socket.addEventListener('error', () => { if (!stopped && run === generation) reportStatus('reconnecting', '消息连接异常，正在重连'); });
     socket.addEventListener('close', () => { if (!stopped && run === generation) { reportStatus('reconnecting'); retry = setTimeout(() => openSocket(run), Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5))); retry.unref?.(); } });
   }
@@ -173,10 +258,7 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
       });
       ws.addEventListener('message', ({data}) => {
         if (!opened || !active() || socket !== ws) return;
-        try {
-          const text = String(data);if (text.length > 1024 * 1024) return;
-          accept(JSON.parse(text.replace(/("(?:message_id|seq|msg_seq)"\s*:\s*)(-?\d{16,})(?=\s*[,}])/g, '$1"$2"')));
-        } catch { log('invalid_event'); }
+        receiveEvent(data,true);
       });
       ws.addEventListener('error', () => {
         if (!active() || socket !== ws) return;
@@ -231,7 +313,7 @@ export function createAdapter({ config, emit, fetch, WebSocket, reportStatus = (
       else { stopped = true; throw new Error('NAPCAT_EVENT_TRANSPORT_REQUIRED'); }
     },
     async stop() { stopped = true; generation++; connectionAbort?.abort();clearTimeout(retry);cancelPending?.();socket?.close(); socket = undefined; reportStatus('disconnected'); },
-    execute: request,
+    execute,
     async getLoginQr({ refresh = false } = {}) {
       let status = await webui('/QQLogin/CheckLoginStatus');
       // Refresh is a login operation, never an implicit logout of a live account.

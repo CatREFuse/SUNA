@@ -1,0 +1,369 @@
+{
+  "version": "codex-cli 0.164.0-alpha.11.1",
+  "source": "codex app-server generate-json-schema --experimental",
+  "documents": [
+    "https://learn.chatgpt.com/docs/app-server",
+    "https://developers.openai.com/api/docs/guides/tools-image-generation"
+  ],
+  "sourceHashes": {
+    "TurnStartParams.json": "f671d01c24995e99fcc110862ff3251c26d334fba212c7dc12857fb939506e47",
+    "ItemCompletedNotification.json": "2b80261a0bdb2c6fa2ffd97584ae3fb7979f2105614b395ef66375bc10b4e69b"
+  },
+  "turnFields": [
+    "additionalContext",
+    "approvalPolicy",
+    "approvalsReviewer",
+    "clientUserMessageId",
+    "collaborationMode",
+    "cwd",
+    "cyberAccessProgram",
+    "disabledPluginIds",
+    "effort",
+    "environments",
+    "input",
+    "model",
+    "multiAgentMode",
+    "outputSchema",
+    "parentTurnId",
+    "permissions",
+    "personality",
+    "responsesapiClientMetadata",
+    "responsesapiClientMetadataPatch",
+    "rootTurnId",
+    "runtimeWorkspaceRoots",
+    "sandboxPolicy",
+    "serviceTier",
+    "serviceTierForTurn",
+    "summary",
+    "threadId",
+    "toolOutput",
+    "turnTrigger"
+  ],
+  "userInput": {
+    "oneOf": [
+      {
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "text_elements": {
+            "default": [],
+            "description": "UI-defined spans within `text` used to render or persist special elements.",
+            "items": {
+              "$ref": "#/definitions/TextElement"
+            },
+            "type": "array"
+          },
+          "type": {
+            "enum": [
+              "text"
+            ],
+            "title": "TextUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "type"
+        ],
+        "title": "TextUserInput",
+        "type": "object"
+      },
+      {
+        "anyOf": [
+          {
+            "properties": {
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "title": "UrlUserInput",
+            "type": "object"
+          },
+          {
+            "properties": {
+              "fileId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "fileId"
+            ],
+            "title": "FileIdUserInput",
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ImageDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "type": {
+            "enum": [
+              "image"
+            ],
+            "title": "ImageUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ImageUserInput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ImageDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "localImage"
+            ],
+            "title": "LocalImageUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ],
+        "title": "LocalImageUserInput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "type": {
+            "enum": [
+              "audio"
+            ],
+            "title": "AudioUserInputType",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "url"
+        ],
+        "title": "AudioUserInput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "localAudio"
+            ],
+            "title": "LocalAudioUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "type"
+        ],
+        "title": "LocalAudioUserInput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "skill"
+            ],
+            "title": "SkillUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "type"
+        ],
+        "title": "SkillUserInput",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "mention"
+            ],
+            "title": "MentionUserInputType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "type"
+        ],
+        "title": "MentionUserInput",
+        "type": "object"
+      }
+    ]
+  },
+  "imageItem": {
+    "anyOf": [
+      {
+        "properties": {
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId"
+        ],
+        "title": "FileIdThreadItem",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "ResultThreadItem",
+        "type": "object"
+      }
+    ],
+    "description": "Either inline generated-image data or its durable attachment-store identity.\n\n`File` must remain first so rollouts written during the migration, which contain both an empty `result` and a `fileId`, retain the file reference when deserialized.",
+    "properties": {
+      "failure": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/ImageGenerationFailure"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "id": {
+        "type": "string"
+      },
+      "inputImages": {
+        "description": "Observed local inputs for a completed generation, absent on older items.",
+        "items": {
+          "$ref": "#/definitions/ImageGenerationInputImage"
+        },
+        "type": "array"
+      },
+      "revisedPrompt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "savedPath": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/AbsolutePathBuf"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "type": "string"
+      },
+      "transparentBackground": {
+        "default": null,
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "type": {
+        "enum": [
+          "imageGeneration"
+        ],
+        "title": "ImageGenerationThreadItemType",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "status",
+      "type"
+    ],
+    "title": "ImageGenerationThreadItem",
+    "type": "object"
+  },
+  "imageFailure": {
+    "oneOf": [
+      {
+        "properties": {
+          "limitId": {
+            "type": "string"
+          },
+          "resetsAt": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "enum": [
+              "usageLimitExceeded"
+            ],
+            "title": "UsageLimitExceededImageGenerationFailureType",
+            "type": "string"
+          }
+        },
+        "required": [
+          "limitId",
+          "type"
+        ],
+        "title": "UsageLimitExceededImageGenerationFailure",
+        "type": "object"
+      }
+    ]
+  }
+}

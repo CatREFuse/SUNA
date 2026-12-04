@@ -1,5 +1,8 @@
 import https from 'node:https';
-import { channelMention, mentionContextText } from '../core/channel-mentions.mjs';
+import {copyVerifiedAttachment,writeHashedStream} from '../core/verified-attachment-copy.mjs';
+import {inspectStreamedImage} from '../core/streamed-image-file.mjs';
+import { channelMention } from '../core/channel-mentions.mjs';
+import { channelBlocksText } from '../core/channel-message-blocks.mjs';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -7,10 +10,11 @@ import { mkdir, lstat, realpath, open, link, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createWorkbenchMedia } from '../core/workbench-media.mjs';
 import { normalizeGroupImageAlt } from '../core/group-media-reference.mjs';
+import { voiceResult } from '../core/voice-message.mjs';
 
 const HOSTS = new Set(['gchat.qpic.cn', 'c2cpicdw.qpic.cn', 'multimedia.nt.qq.com', 'multimedia.nt.qq.com.cn', 'video.gtimg.com']);
 const VIDEO_FILE = /^([a-f0-9]{64})\.(mp4|mov|webm)$/;
-export const CHANNEL_MEDIA_LIMIT = 64 * 1024 * 1024;
+export const CHANNEL_MEDIA_LIMIT = Number.MAX_SAFE_INTEGER;
 const fail = () => { throw Object.assign(new Error('媒体不可用'), { code: 'CHANNEL_MEDIA_UNAVAILABLE' }); };
 const digest = data => createHash('sha256').update(data).digest('hex');
 export function validateQQMediaURL(value) {
@@ -59,7 +63,7 @@ export async function resolveQQMediaDNS(hostname, { signal, request = https.requ
 }
 // DNS is checked once per hop, and the validated address is pinned in the TLS request.
 // TLS still validates the original hostname. Neither cookies nor caller headers are forwarded.
-export async function fetchQQMedia(value, { signal, lookup = dnsLookup, request = https.request, resolvePublic = resolveQQMediaDNS, maxBytes = CHANNEL_MEDIA_LIMIT } = {}) {
+export async function fetchQQMedia(value, { signal, lookup = dnsLookup, request = https.request, resolvePublic = resolveQQMediaDNS, consume, maxBytes = CHANNEL_MEDIA_LIMIT } = {}) {
   const deadline = AbortSignal.any([AbortSignal.timeout(12000), ...(signal ? [signal] : [])]);
   for (let hop = 0; hop < 4; hop++) {
     deadline.throwIfAborted(); const url = validateQQMediaURL(value);
@@ -72,7 +76,9 @@ export async function fetchQQMedia(value, { signal, lookup = dnsLookup, request 
     const result = await new Promise((resolve, reject) => {
       const req = request(url, { method: 'GET', agent: false, signal: deadline, headers: { accept: 'image/*,video/*', 'accept-encoding': 'identity' }, lookup: (_host, options, callback) => { const item = records[0]; callback(null, options.all ? [item] : item.address, item.family); } }, res => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode)) { res.destroy(); resolve({ redirect: res.headers.location }); return; }
-        if (res.statusCode !== 200 || (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity') || Number(res.headers['content-length'] || 0) > maxBytes) { res.destroy(); reject(new Error('媒体不可用')); return; }
+        if(res.statusCode!==200){res.destroy();reject(Object.assign(new Error('上游媒体 HTTP '+res.statusCode),{code:'CHANNEL_MEDIA_HTTP',upstreamStatus:res.statusCode}));return;}
+        if ((res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity') || Number(res.headers['content-length'] || 0) > maxBytes) { res.destroy(); reject(new Error('媒体不可用')); return; }
+        if(consume){consume(res,String(res.headers['content-type']||'').split(';')[0].trim().toLowerCase(),deadline).then(saved=>resolve({saved}),reject);return;}
         let count = 0; const chunks = [];
         res.on('data', chunk => { count += chunk.length; if (count > maxBytes) { res.destroy(); reject(new Error('媒体大小超限')); } else chunks.push(chunk); });
         res.on('error', reject); res.on('aborted', () => reject(new Error('媒体下载中断')));
@@ -80,7 +86,7 @@ export async function fetchQQMedia(value, { signal, lookup = dnsLookup, request 
       }); req.on('error', reject); req.end();
     });
     if (result.redirect) { value = new URL(result.redirect, url).href; continue; }
-    if (!result.data?.length) fail(); return result;
+    if (!result.saved&&!result.data?.length) fail(); return result;
   }
   fail();
 }
@@ -123,14 +129,54 @@ export function createChannelMedia({ dataDir, download = fetchQQMedia } = {}) {
   const directory = path.join(dataDir, 'book', 'attachments');
   const images = createWorkbenchMedia({ workspace: path.join(dataDir, 'book', 'channel-workspace'), mediaDir: directory });
   async function root() { await mkdir(directory, { recursive: true, mode: 0o700 }); if ((await lstat(directory)).isSymbolicLink()) fail(); return realpath(directory); }
-  async function resolveVideo(relative) {
-    const match = VIDEO_FILE.exec(relative); if (!match) fail();
-    const base = await root(), filename = path.join(base, relative); let file;
-    try {
-      file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); const stat = await file.stat();
-      if (!stat.isFile() || stat.size < 16 || stat.size > CHANNEL_MEDIA_LIMIT) fail();
-      const data = await file.readFile(); if (data.length !== stat.size || digest(data) !== match[1] || videoInfo(data).extension !== match[2]) fail(); return filename;
-    } finally { await file?.close(); }
+  async function inspectVideoFile(file){
+    const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try{
+      const stat=await handle.stat();
+      if(!stat.isFile()||stat.size<16)fail();
+      const first=Buffer.alloc(Math.min(4096,stat.size));
+      await handle.read(first,0,first.length,0);
+      if(first.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))){
+        if(!first.includes(Buffer.from('webm')))fail();
+        const needle=Buffer.from('18538067','hex');let tail=Buffer.alloc(0);
+        for await(const chunk of handle.createReadStream({autoClose:false,start:0})){
+          const part=Buffer.concat([tail,chunk]);if(part.includes(needle))return {extension:'webm',mime:'video/webm'};tail=part.subarray(-3);
+        }
+        fail();
+      }
+      let brand,moov=false,mdat=false;const buf=Buffer.alloc(24);
+      for(let offset=0;offset<stat.size;){
+        const {bytesRead}=await handle.read(buf,0,24,offset);if(bytesRead<8)fail();
+        const kind=buf.toString('ascii',4,8);let size=buf.readUInt32BE(),header=8;
+        if(size===1){if(bytesRead<16)fail();const n=buf.readBigUInt64BE(8);if(n>BigInt(stat.size-offset))fail();size=Number(n);header=16;}
+        if(!size)size=stat.size-offset;
+        if(size<header||size>stat.size-offset)fail();
+        if(offset===0){if(kind!=='ftyp'||size<header+8||bytesRead<header+4)fail();brand=buf.toString('ascii',header,header+4);}
+        if(kind==='moov'&&size>header)moov=true;
+        if(kind==='mdat'&&size>header)mdat=true;
+        offset+=size;
+      }
+      if(!moov||!mdat||!/^(isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV|qt  )$/.test(brand))fail();
+      return brand==='qt  '?{extension:'mov',mime:'video/quicktime'}:{extension:'mp4',mime:'video/mp4'};
+    }finally{await handle.close();}
+  }
+  async function resolveVideo(relative){
+    const match=VIDEO_FILE.exec(relative);if(!match)fail();const file=path.join(await root(),relative);
+    await copyVerifiedAttachment(file,{expected:match[1]});
+    if((await inspectVideoFile(file)).extension!==match[2])fail();
+    return file;
+  }
+  async function archiveStream(type,stream,mime,signal){
+    const base=await root(),temp=path.join(base,'.media-'+randomUUID()+'.tmp');
+    try{
+      const proof=await writeHashedStream(stream,temp,signal);
+      const info=type==='image'?await inspectStreamedImage(temp):await inspectVideoFile(temp);
+      if(mime!=='application/octet-stream'&&info.mime!==mime)fail();
+      const relativePath=proof.sha256+'.'+info.extension,target=path.join(base,relativePath);
+      signal?.throwIfAborted();
+      try{await link(temp,target);}catch(e){if(e.code!=='EEXIST')throw e;await copyVerifiedAttachment(target,{expected:proof.sha256,signal});}
+      return {url:'/media-local/'+relativePath,relativePath,...(type==='video'?{mime:info.mime}:{})};
+    }finally{await unlink(temp).catch(e=>{if(e.code!=='ENOENT')throw e;});}
   }
   async function persistVideo(data, mime) {
     const info = videoInfo(data); if (mime !== info.mime && mime !== 'application/octet-stream') fail();
@@ -140,27 +186,32 @@ export function createChannelMedia({ dataDir, download = fetchQQMedia } = {}) {
     return { url: '/media-local/' + relativePath, relativePath };
   }
   let activeDownloads = 0;
-  async function boundedDownload(source, signal) {
+  async function boundedDownload(source, signal, type) {
     if (activeDownloads >= 4) fail();
-    activeDownloads++; try { return await download(source, {signal}); } finally { activeDownloads--; }
+    activeDownloads++; try { return await download(source, {signal,consume:(res,mime,deadline)=>archiveStream(type,res,mime,deadline)}); } finally { activeDownloads--; }
   }
-  async function convert(event, { resolveMedia, resolveMention, signal: parentSignal } = {}) {
-    const segments = channelSegments(event), blocks = [], signal = AbortSignal.any([AbortSignal.timeout(20000), ...(parentSignal ? [parentSignal] : [])]);
+  async function convert(event, { resolveMedia, resolveMention, resolveVoice, signal: parentSignal } = {}) {
+    const segments = channelSegments(event), blocks = [], speechWakeSegments = [], signal = AbortSignal.any([AbortSignal.timeout(20000), ...(parentSignal ? [parentSignal] : [])]);
     const text = value => { if (!value) return; const previous = blocks.at(-1); if (previous?.type === 'text') previous.text += value; else blocks.push({ type: 'text', text: value }); };
-    let mediaCount = 0;
     for (const segment of segments.slice(0, 128)) {
       if (!segment || typeof segment !== 'object') { text('[消息]'); continue; }
       const data = segment.data ?? {};
       if (segment.type === 'text') { text(String(data.text ?? '')); continue; }
-      if (['image', 'video'].includes(segment.type)) {
+      if (segment.type === 'record' && resolveVoice) {
+        const result = await resolveVoice(segment, { signal });
+        if (!result) { text('[语音]'); continue; }
+        const block = { type: 'audio', ...voiceResult(result) };
+        blocks.push(block);
+        if (block.transcript) speechWakeSegments.push(block.transcript);
+      } else if (['image', 'video'].includes(segment.type)) {
         const label = segment.type === 'image' ? '图片' : '视频';
         const alt = segment.type === 'image' ? [data.summary, data.alt].map(normalizeGroupImageAlt).find(value => value !== '图片，尚未识别') ?? '图片，尚未识别' : label;
         try {
-          if (++mediaCount > 16) fail();
           const source = [data.url, data.file].find(value => typeof value === 'string' && value.startsWith('https://'));
           const load = async url => {
-            signal.throwIfAborted(); validateQQMediaURL(url); const media = await boundedDownload(url, signal);
+            signal.throwIfAborted(); validateQQMediaURL(url); const media = await boundedDownload(url, signal,segment.type);
             signal.throwIfAborted();
+            if(media.saved)return {type:segment.type,...media.saved,alt:label};
             if (segment.type === 'image') { if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/octet-stream'].includes(media.mime)) fail(); const saved = await images.persistBytes(media.data); if (media.mime !== 'application/octet-stream' && media.mime !== saved.mime) fail(); return { type: 'image', url: saved.url, relativePath: saved.relativePath, alt }; }
             const saved = await persistVideo(media.data, media.mime); return { type: 'video', ...saved, alt: label };
           };
@@ -190,7 +241,7 @@ export function createChannelMedia({ dataDir, download = fetchQQMedia } = {}) {
       }
       else if (segment.type !== 'reply') text(({ face: '[表情]', record: '[语音]', file: '[文件]', forward: '[合并转发]' })[segment.type] ?? '[消息]');
     }
-    return { blocks, text: blocks.map(block => ['text','unavailable'].includes(block.type) ? block.text : block.type === 'mention' ? mentionContextText(block) : block.type === 'image' ? '[图片]' : '[视频]').join('') };
+    return { blocks, ...(speechWakeSegments.length ? {speechWakeSegments} : {}), text: channelBlocksText(blocks) };
   }
   return { convert, resolveVideo };
 }

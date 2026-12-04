@@ -2,7 +2,8 @@ import {directInputPolicy,mergeDirectInputs,receiptDirectInput} from './direct-i
 /** Conversation identity is always the server id, never a participant or account id. */
 export function conversationScope(conversation) { return conversation.channel === 'desktop' ? 'desktop' : 'channel'; }
 /** Channel conversations are viewed from the participating character's side. */
-export function messageOnRight(message, conversation) {
+export function messageOnRight(message, conversation, viewRole = '') {
+  if (viewRole && conversation?.channel !== 'desktop') return message.sender?.type === 'character' && message.sender.id === viewRole;
   return conversation?.channel === 'desktop' ? message.sender?.type === 'human' : message.sender?.type === 'character';
 }
 export function conversationTimestamp(conversation) {
@@ -12,15 +13,19 @@ export function conversationTimestamp(conversation) {
   return 0;
 }
 export function conversationTime(value, dateOnly = false) {
-  const parsed = typeof value === 'number' ? value : Date.parse(value ?? ''); if (!Number.isFinite(parsed) || !parsed) return '';
-  return new Intl.DateTimeFormat('zh-CN', dateOnly ? {month:'long',day:'numeric'} : {hour:'2-digit',minute:'2-digit'}).format(parsed);
+  const parsed = typeof value === 'number' ? value : Date.parse(value ?? '');
+  if (!Number.isFinite(parsed) || !parsed) return '';
+  const local = new Date(parsed);
+  if (dateOnly) return `${local.getMonth()+1}月${local.getDate()}日`;
+  return `${String(local.getHours()).padStart(2,'0')}:${String(local.getMinutes()).padStart(2,'0')}`;
 }
 export function listConversations(conversations, scope, query = '', kind = 'all', characters = []) {
   const needle = query.trim().toLocaleLowerCase();
   return conversations.filter(conversation => {
     if (conversation.active === false || conversationScope(conversation) !== scope || (kind !== 'all' && conversation.kind !== kind)) return false;
+    if (!needle) return true;
     const channel = conversation.display?.channel ?? {};
-    const search = [conversation.title, conversation.display?.preview, ...(conversation.display?.participantNames ?? []), ...conversation.participantIds.map(id => characters.find(person => person.id === id)?.name ?? ''), channel.platform, channel.accountLabel, channel.peerName, channel.groupName, channel.peerId, channel.groupId].join(' ').toLocaleLowerCase();
+    const search = [conversation.title, conversation.display?.preview, ...(conversation.display?.participantNames ?? []), ...(conversation.viewCharacterId?[conversation.viewCharacterId]:conversation.participantIds).map(id => characters.find(person => person.id === id)?.name ?? ''), channel.platform, channel.accountLabel, channel.peerName, channel.groupName, channel.peerId, channel.groupId].join(' ').toLocaleLowerCase();
     return !needle || search.includes(needle);
   }).sort((a,b) => conversationTimestamp(b) - conversationTimestamp(a) || a.id.localeCompare(b.id));
 }
@@ -117,7 +122,7 @@ export function createConversationController({state,getSnapshot,request,refresh,
     state.failedBundles[id]=[...(state.failedBundles[id]??[]).filter(item=>item.requestId!==bundle.requestId),failed];syncFailedText(id);return failed;
   }
   async function hook(callback,...args){if(callback)try{await callback(...args);}catch{/* Presentation cannot alter delivery or recovery. */}}
-  function payloadFor(bundle){return freeze({text:bundle.text,requestId:bundle.requestId,mentionIds:[...bundle.mentionIds],...(bundle.strategy?{strategy:bundle.strategy}:{}),...(bundle.characterId?{characterId:bundle.characterId}:{}),...(bundle.attachmentIds.length?{attachmentIds:[...bundle.attachmentIds]}:{}),...(bundle.replyToMessageId?{replyToMessageId:bundle.replyToMessageId}:{})});}
+  function payloadFor(bundle){return freeze({text:bundle.text,requestId:bundle.requestId,mentionIds:[...bundle.mentionIds],...(bundle.strategy?{strategy:bundle.strategy}:{}),...(bundle.characterId?{characterId:bundle.characterId}:{}),...(bundle.accountId?{accountId:bundle.accountId}:{}),...(bundle.attachmentIds.length?{attachmentIds:[...bundle.attachmentIds]}:{}),...(bundle.replyToMessageId?{replyToMessageId:bundle.replyToMessageId}:{})});}
   function persistedReceipt(result,bundle){
     if(!result||result.acceptance!=='persisted'||result.conversationId!==bundle.conversationId||result.requestId!==bundle.requestId||!Array.isArray(result.messageIds)||!result.messageIds.length||!result.messageIds.every(id=>typeof id==='string'&&id.length>0))return false;
     if('messages' in result&&!Array.isArray(result.messages))return false;
@@ -154,7 +159,7 @@ export function createConversationController({state,getSnapshot,request,refresh,
     if(!Array.isArray(selected)||selected.some(item=>!item||typeof item!=='object'||typeof item.id!=='string'))return reject('附件信息无效，请重新选择');
     const attachmentIds=options.attachmentIds??selected.map(item=>item.id);
     if(!Array.isArray(attachmentIds)||attachmentIds.some(id=>typeof id!=='string'||!id))return reject('附件标识无效，请重新选择');
-    if(policy.supported&&policy.busy&&attachmentIds.length)return reject('角色运行中暂不支持发送附件；正文、附件与引用已保留');
+    if(policy.supported&&policy.busy&&attachmentIds.length&&!getSnapshot().capabilities?.privateInputBatchV1)return reject('角色运行中暂不支持发送附件；正文、附件与引用已保留');
     const attachments=descriptors(selected).filter(item=>attachmentIds.includes(item.id));
     if(attachments.some(item=>item.conversationId&&item.conversationId!==id))return reject('附件不属于当前会话');
     const text=state.drafts[id]??'';if(!text.trim()&&!attachmentIds.length)return null;
@@ -164,10 +169,10 @@ export function createConversationController({state,getSnapshot,request,refresh,
     const quoteProblem=quoteError(id,replyToMessageId);if(quoteProblem)return reject(quoteProblem);
     const mentionIds=getSnapshot().characters.filter(person=>item.participantIds.includes(person.id)&&text.includes('@'+person.name)).map(person=>person.id);
     const strategy=policy.supported?'steer':undefined;
-    const canonical={text,mentionIds,...(strategy?{strategy}:{}),...(characterId?{characterId}:{}),...(attachmentIds.length?{attachmentIds:[...attachmentIds]}:{}),...(replyToMessageId?{replyToMessageId}:{})},fingerprint=JSON.stringify(canonical);
+    const canonical={text,mentionIds,...(strategy?{strategy}:{}),...(characterId?{characterId}:{}),...(options.accountId?{accountId:options.accountId}:{}),...(attachmentIds.length?{attachmentIds:[...attachmentIds]}:{}),...(replyToMessageId?{replyToMessageId}:{})},fingerprint=JSON.stringify(canonical);
     const previous=[...pendingSends.values()].find(bundle=>bundle.conversationId===id&&bundle.fingerprint===fingerprint);
     if(previous?.strategy==='steer')return reject('上一条发送结果待确认，请查询原请求状态');
-    return previous??freeze({...(strategy?{strategy}:{}),conversationId:id,requestId:requestId(),fingerprint,draftRevision:revisionFor(id),text,mentionIds,attachmentIds:[...attachmentIds],attachments,...(characterId?{characterId}:{}),...(replyToMessageId?{replyToMessageId}:{})});
+    return previous??freeze({...(strategy?{strategy}:{}),conversationId:id,requestId:requestId(),fingerprint,draftRevision:revisionFor(id),text,mentionIds,attachmentIds:[...attachmentIds],attachments,...(characterId?{characterId}:{}),...(options.accountId?{accountId:options.accountId}:{}),...(replyToMessageId?{replyToMessageId}:{})});
   }
   async function acceptedResult(id,bundle,result,options,anchor,{reconciled=false}={}){
     const channel=conversation(id)?.channel!=='desktop',modern=receiptSupported()||result?.acceptance==='persisted',persisted=persistedReceipt(result,bundle);

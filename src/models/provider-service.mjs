@@ -34,6 +34,7 @@ function catalogModels(catalog, kind) {
   return models;
 }
 function runtimeError(error, fallback) {
+  if (['RUNTIME_MAINTENANCE_BUSY','RUNTIME_MAINTENANCE_CHANGED','RUNTIME_MAINTENANCE_NOTICE_UNCONFIRMED'].includes(error?.code)) return error;
   if (error?.code === 'MODEL_PROVIDERS_BUSY') return failure('模型正在使用中，请稍后修改', error.code, 409);
   return failure(fallback);
 }

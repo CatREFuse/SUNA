@@ -4,7 +4,7 @@
   "runtime": "node",
   "id": "suna-codex-image",
   "name": "本机 Codex 生图",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "entry": "index.mjs",
   "capabilities": [
     "image.generate"
@@ -80,7 +80,7 @@
     },
     {
       "name": "suna_selfie",
-      "description": "Generate a new selfie using the current character identity reference library; fails when the library is absent. Does not replace get_selfie or send messages.",
+      "description": "Generate a new selfie. The current character selfie library is the default identity reference. Select reference_source=avatar to use an isolated screenshot of the current character desktop pet. The tool does not send messages.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -107,6 +107,11 @@
               "high",
               "auto"
             ]
+          },
+          "reference_source": {
+            "type": "string",
+            "enum": ["library", "avatar"],
+            "description": "默认 library 自拍图库。选择 avatar 时使用当前角色桌宠画布作为身份参考。"
           },
           "references": {
             "type": "array",

@@ -1,5 +1,5 @@
 /** Approved receiver motion. Presentation only: never changes messages or transport. */
-export const replyMotion=Object.freeze({mode:'gradient',durationMs:480,curve:Object.freeze([.222,1,.54,1]),intervalMinMs:500,intervalMaxMs:2000,reservePx:56,softEdgePx:40});
+export const replyMotion=Object.freeze({mode:'gradient',durationMs:480,curve:Object.freeze([.222,1,.54,1]),intervalMinMs:500,intervalMaxMs:2000,statusHeightPx:56,softEdgePx:40});
 const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null;
 export function replyDelay(text,random=Math.random){const parts=segmenter?[...segmenter.segment(String(text??''))].map(item=>item.segment):Array.from(String(text??''));const chars=parts.filter(char=>char.trim()).length;return Math.round(500+1100*Math.min(1,chars/100)+400*Math.max(0,Math.min(1,random())));}
 export function replyRoundKey(message){if(message?.sender?.type!=='character'||!message.runId&&!message.taskId)return null;return JSON.stringify([message.conversationId,message.sender.id,message.runId??message.taskId]);}

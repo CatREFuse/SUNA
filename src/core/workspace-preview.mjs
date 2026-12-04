@@ -26,6 +26,8 @@ const messages = {
   PREVIEW_PERMISSION_DENIED: '当前授权不允许预览', PREVIEW_PATH_INVALID: '预览目录或文件不符合安全要求',
   PREVIEW_FILE_CHANGED: '预览文件在读取期间发生变化，请重试',
   PREVIEW_LIMIT: '预览文件数量或大小超过限制', PREVIEW_FORMAT_UNSUPPORTED: '预览包含不支持的文件格式',
+  RUNTIME_PERMISSION_UNAVAILABLE: '当前 DSH 原生配置未允许此预览进程',
+  RUNTIME_PERMISSION_DENIED: '当前 DSH 拒绝此预览进程',
   PREVIEW_ENTRY_REQUIRED: '预览目录需要 index.html 或 index.htm', PREVIEW_UNAVAILABLE: '本机预览暂不可用',
 };
 const fail = code => Object.assign(new Error(messages[code] || messages.PREVIEW_UNAVAILABLE), { code });
@@ -138,24 +140,26 @@ export function createWorkspacePreviewService({ now = Date.now, idleMs = MAX_IDL
     // Timers keep their elapsed-time deadline even if the wall clock moves back.
     entry.timer = setTimeout(() => { void stop(entry); }, remaining); entry.timer.unref();
   }
-  async function snapshot(entry, workspaceRoot, parts) {
+  async function snapshot(entry, workspaceRoot, parts, launch) {
     let rootHandle, child, exited, remaining = Buffer.alloc(0), reader, workerTimer;
     try {
       check(entry);
       const original = await lstat(workspaceRoot, { bigint: true }); check(entry);
       if (!original.isDirectory() || original.isSymbolicLink()) throw fail('PREVIEW_PATH_INVALID');
       const root = await realpath(workspaceRoot);
-      if (root === path.parse(root).root || process.platform !== 'darwin' || process.versions.electron || process.release.name !== 'node') throw fail('PREVIEW_UNAVAILABLE');
+      if (root === path.parse(root).root || !launch && (process.platform !== 'darwin' || process.versions.electron || process.release.name !== 'node')) throw fail('PREVIEW_UNAVAILABLE');
       rootHandle = await open(root, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
       const rootInfo = await rootHandle.stat({ bigint: true });
       if (!same(original, rootInfo)) throw fail('PREVIEW_FILE_CHANGED');
       const nodePath = await realpath(process.execPath), workerPath = await realpath(fileURLToPath(new URL('./workspace-preview-worker.mjs', import.meta.url)));
       if (inside(root, nodePath) || inside(root, workerPath)) throw fail('PREVIEW_PATH_INVALID');
-      const profile = workspacePreviewSandboxProfile({ root, workspaceRoot, nodePath, workerPath });
       check(entry);
-      child = entry.worker = spawn('/usr/bin/sandbox-exec', ['-p', profile, nodePath, '--no-addons', '--disable-proto=throw', workerPath, '--suna-preview-snapshot'], {
-        cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', TZ: 'UTC', HOME: '/var/empty', TMPDIR: '/var/empty' }, stdio: ['pipe', 'pipe', 'ignore'],
-      });
+      const argv=['--no-addons','--disable-proto=throw',workerPath,'--suna-preview-snapshot'];
+      const env={PATH:'/usr/bin:/bin',LANG:'C',LC_ALL:'C',TZ:'UTC',HOME:'/var/empty',TMPDIR:'/var/empty'};
+      child = entry.worker = launch
+        ? await launch({executable:nodePath,argv,cwd:root,env,signal:entry.controller.signal})
+        : spawn('/usr/bin/sandbox-exec', ['-p',workspacePreviewSandboxProfile({root,workspaceRoot,nodePath,workerPath}),nodePath,...argv],
+          {cwd:'/',env,stdio:['pipe','pipe','ignore']});
       let spawnFailed = false;
       exited = new Promise(resolve => { child.once('error', () => { spawnFailed = true; }); child.once('close', code => resolve(code)); });
       child.stdin.on('error', () => {});
@@ -236,7 +240,7 @@ export function createWorkspacePreviewService({ now = Date.now, idleMs = MAX_IDL
     res.writeHead(200, { ...headers, 'content-type': file.mime, 'content-length': file.bytes.length });
     res.end(req.method === 'HEAD' ? undefined : file.bytes);
   }
-  function start({ workspaceRoot, directory = '.', authority } = {}) {
+  function start({ workspaceRoot, directory = '.', authority, launch } = {}) {
     let entry, parts;
     try {
       if (closing) throw fail('PREVIEW_CLOSED');
@@ -246,7 +250,7 @@ export function createWorkspacePreviewService({ now = Date.now, idleMs = MAX_IDL
       entry = { previewId: randomUUID(), authority: Object.freeze({ id: authority.id, expiresAt: authority.expiresAt, signal: authority.signal, assertCurrent: authority.assertCurrent }), expiresAt: Math.min(authority.expiresAt, time() + maxLifetimeMs), controller: new AbortController(), files: new Map(), buffers: new Set(), reserved: 0, entries: 0 };
       entry.prefix = '/' + randomBytes(32).toString('hex') + '/'; records.set(entry.previewId, entry);
       entry.operation = Promise.resolve().then(async () => {
-        await snapshot(entry, workspaceRoot, parts); check(entry);
+        await snapshot(entry, workspaceRoot, parts, launch); check(entry);
         const server = entry.server = http.createServer((req, res) => {
           try { serve(entry, req, res); } catch { res.destroy(); void stop(entry); }
         });

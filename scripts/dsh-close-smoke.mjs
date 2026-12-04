@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {mkdir,writeFile,readdir} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createDshRuntime} from '../src/runtime/dsh-runtime.mjs';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const base=path.join(root,'.qa/dsh-close-'+Date.now()),checks=[];
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const runtime=name=>createDshRuntime({projectRoot:root,dataDir:path.join(base,name)});
+const check=async(name,fn)=>{await fn();checks.push({name,passed:true});console.log('PASS '+name);};
+await check('close cancels startup and permanently prevents restart',async()=>{const r=runtime('startup');const work=r.start().catch(e=>e);await pause(20);await r.close();await work;assert.equal((await r.health()).status,'stopped');await assert.rejects(r.start(),/closed/);});
+await check('close drains model-reconfiguration restart',async()=>{const r=runtime('config');const initial=await r.start();const work=r.setModelConfig({provider:'fixture',model:'fixture',baseURL:'http://127.0.0.1:9/v1',apiKey:'fixture-not-a-credential'}).catch(e=>e);await r.close();await work;assert.equal((await r.health()).status,'stopped');assert.throws(()=>process.kill(initial.pid,0),/ESRCH/);});
+await check('close aborts official package-manager update without respawn',async()=>{const r=runtime('update');const initial=await r.start();const work=r.update({version:'99.99.99'}).catch(e=>e);await pause(200);await r.close();await work;assert.equal((await r.health()).status,'stopped');assert.throws(()=>process.kill(initial.pid,0),/ESRCH/);const dirs=await readdir(path.join(base,'update/runtimes'));assert(!dirs.some(d=>d.startsWith('.staging-')));});
+await mkdir(path.join(root,'artifacts'),{recursive:true});await writeFile(path.join(root,'artifacts/dsh-close-smoke.json'),JSON.stringify({createdAt:new Date().toISOString(),checks},null,2));

@@ -33,13 +33,44 @@ function validateDialog(text) {
   if (/^\s*(?:`{3,}|~{3,})/m.test(text) || /^\s*\|?\s*:?-{3,}:?\s*\|(?:\s*:?-{3,}:?\s*\|?)+\s*$/m.test(text)) fail('MESSAGE_FORMAT_UNSUPPORTED', '当前文字片段不支持代码块或表格');
 }
 
+function leadingCitation(content) {
+  const open = /^\s*<cite(?=[\s>])/.exec(content);
+  if (!open) return null;
+  const attrs = Object.create(null);
+  let cursor = open[0].length;
+  for (;;) {
+    const space = /^\s+/.exec(content.slice(cursor));
+    cursor += space?.[0].length ?? 0;
+    if (content[cursor] === '>') { cursor++; break; }
+    const attribute = space && /^(message-id|source-id|status)\s*=\s*(["'])(.*?)\2/s.exec(content.slice(cursor));
+    if (!attribute || Object.hasOwn(attrs, attribute[1])) fail('INVALID_MESSAGE_XML', 'cite 属性无效或重复');
+    attrs[attribute[1]] = decode(attribute[3]);
+    cursor += attribute[0].length;
+  }
+  for (const key of ['message-id', 'source-id']) {
+    if (attrs[key] !== undefined && !/^[^\s\x00-\x1f\x7f]{1,200}$/u.test(attrs[key])) fail('INVALID_MESSAGE_XML', 'cite 消息 ID 无效');
+  }
+  if (attrs.status !== undefined && !['visible', 'unavailable'].includes(attrs.status)) fail('INVALID_MESSAGE_XML', 'cite 状态无效');
+  const close = /<\/cite\s*>/.exec(content.slice(cursor));
+  if (!close) fail('INVALID_MESSAGE_XML', 'cite 缺少结束标签');
+  // Validate the excerpt as XML character data, but never send it or use it to select a message.
+  decode(content.slice(cursor, cursor + close.index));
+  return {citation:{messageId:attrs['message-id']??null,unavailable:attrs.status==='unavailable'},
+    deliveryContent:content.slice(cursor+close.index+close[0].length).trimStart()};
+}
+
 /** Restricted sibling XML, or legacy plain text. This parser never expands external entities. */
-export function parseMessageContent(content) {
+export function parseMessageContent(content, {allowCitation=false}={}) {
   if (typeof content !== 'string') fail('INVALID_MESSAGE_CONTENT', '消息内容必须是字符串');
   const byteLength = Buffer.byteLength(content, 'utf8');
   if (byteLength > MAX_MESSAGE_BYTES) fail('MESSAGE_TOO_LARGE', '消息不能超过 64 KiB');
   validCharacters(content);
   if (!content.trim()) fail('INVALID_MESSAGE_CONTENT', '消息内容不能为空');
+  const leading = allowCitation ? leadingCitation(content) : null;
+  if (leading) {
+    if (!leading.deliveryContent.trim()) fail('INVALID_MESSAGE_XML', 'cite 后需要发送正文');
+    return {...parseMessageContent(leading.deliveryContent), ...leading, byteLength};
+  }
   if (!/<(?:\/?[A-Za-z]|[!?])/.test(content)) return { segments: [{ type: 'dialog', text: content }], hasImages: false, plainText: content, byteLength, format: 'plain' };
   const segments = []; let cursor = 0;
   while (cursor < content.length) {

@@ -1,1 +1,83 @@
-export function removeLanguageRepetitionLimits(value) { return String(value ?? ''); }
+// Apply only the explicitly retired language-repetition rules. This is used at
+// source adaptation/import time, never as a filter on user messages or memories.
+// Raw references, sourceRecord and import archives remain unchanged.
+const retiredRules = [
+  [
+    "2. 近 3 轮强去重机制：\n   - 近 3 轮内严禁重复同一回复句式结构、标志性口癖、相同比喻、或同类傲娇/调侃套路；\n   - 严禁重复或近似复用开头；\n   - 同一件事不反复强调，不进行近义词改写式的车轱辘话，不能每轮都嘴硬或反驳；\n   - 语气词冷却：“啊”“嗯”“啧”“哈”等语气词每轮最多出现 1 次，且上一轮用过的语气词本轮严禁再用（注：必要专有名词、称呼、精确技术信息与代码不为去重而强行改写）。",
+    ""
+  ],
+  [
+    "## 6.3 格式禁令与去重硬约束 (Negative Prompts)",
+    "## 6.3 格式禁令 (Negative Prompts)"
+  ],
+  [
+    "是否与近 3 轮的开头、口癖、语气词或傲娇套路重复？",
+    ""
+  ],
+  [
+    "1. 近 3 轮重复表达修复：\n   - 仅根据可见历史，检查最近 3 轮对话中的开头方式、比喻、口癖、句式结构和负面调侃，主动改写重复的开头与同义复读。\n   - 语气词限流：“啊”、“嗯”等起首/感叹词每轮至多使用一次；如果上一轮已经用过，本轮严禁使用。\n   - 不为了去重而机械替换必要的称呼或专业术语；没有历史输入时不假装完成跨轮检查。\n2. 标点与排版清洗：",
+    "1. 标点与排版清洗："
+  ],
+  [
+    "书面腔、生硬句式与跨轮重复",
+    "书面腔与生硬句式"
+  ],
+  [
+    "目标语言及近期可见的重复表达",
+    "目标语言"
+  ],
+  [
+    "# 3. 跨轮去重与标点格式修复",
+    "# 3. 标点格式修复"
+  ],
+  [
+    "用于口吻参考和避免重复",
+    "用于口吻参考"
+  ],
+  [
+    "历史仅用于避免复读，不能替代本次待发送文本。",
+    "历史仅供理解口吻与上下文，不能替代本次待发送文本。"
+  ],
+  [
+    "1. 防重复与自然演进：",
+    "1. 生活脉络与自然演进："
+  ],
+  [
+    "严禁机械重复上一篇的开头句式、核心意象或结尾方式。",
+    ""
+  ],
+  [
+    "主题与防重复切入方向",
+    "主题与表达方向"
+  ],
+  [
+    "，不固定复读同一句口癖",
+    ""
+  ],
+  [
+    "，避免连续重复语气词、口癖与相同句式",
+    ""
+  ],
+  [
+    "最近一条消息已经使用过这类表达时，本轮不再重复，避免廉价机器腔。",
+    ""
+  ],
+  [
+    "你不会频繁说“我关心你”“我很担心你”。\n",
+    ""
+  ],
+  [
+    "不要反复说“收到”或拆成许多气泡。",
+    "不要拆成许多气泡。"
+  ],
+  [
+    "供 diary 参考延续与避免重复。",
+    "供 diary 参考生活脉络与延续。"
+  ]
+];
+
+export function removeLanguageRepetitionLimits(value) {
+  let text = String(value ?? '');
+  for (const [before, after] of retiredRules) text = text.replaceAll(before, after);
+  return text;
+}

@@ -12,7 +12,7 @@ description: 管理自己的资料和工作记忆，创建本地角色与群聊�
 你的身份和路由由 Host 固定，不传 caller、owner、role、账号或权限字段，也不通过修改人格获取其他工具权限。这些固有能力不包含任意文件读取、截图、Runtime 沙箱授权或 QQ/外部平台操作。
 
 - `suna_self` get 查询自己及最新版本；update 用 expectedVersion 修改自己的名称、结构化人格或头像。人格 backgrounds、temper、trait、habit、dialogue 只修改提供的字段；不读取/编辑别的角色人格或人格文件路径。avatarRef 仅用本轮 Host 已提供的图片引用，不接受任意路径或 URL；没有素材时如实报告。
-- `suna_memory` list/add/update/remove 仅操作自己的工作记忆。写入用唯一 requestId，update/remove 用条目 expectedVersion；不读取别人的记忆、用户画像或凭据。
+- `suna_memory` list/add/update/remove 仅操作自己的工作记忆。写入 who、where、what、feel，未知写“未知”，四字段 JSON 总计不超过 100 个 o200k_base tokens。写入用唯一 requestId，update/remove 用条目 expectedVersion；不读取别人的记忆、用户画像或凭据。
 - `suna_contacts` 查询其他本地角色的公开 ID/名称及自己已加入的有效本地群。不猜测目标 ID。
 - `suna_create_bot` 创建 companion，新 bot 同样具有固有能力，不继承你的账号、凭据或记忆。
 - `suna_create_group` 创建至少包含你和另一真实角色的 SUNA 本地群；`suna_invite` 仅邀请真实角色加入你已经是成员的有效本地群，使用群 expectedVersion。不创建 QQ 群或邀请外部真人。

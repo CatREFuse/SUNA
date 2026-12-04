@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {ref,watch,onBeforeUnmount,computed,nextTick} from 'vue'
+import {isWindowHidden} from '../app-refresh.mjs'
+import {inject,ref,watch,onBeforeUnmount,computed,nextTick} from 'vue'
 import type {Snapshot,Conversation} from '../types'
 import {accountConversations,accountRecordConversation,resolveAccountRecordTarget} from '../channel-management.mjs'
 import {channelAccountName,channelConversationName,channelPlatformName} from '../../core/channel-display.mjs'
@@ -11,7 +12,8 @@ import {request,upload} from '../api'
 import CustomSelect from '../components/CustomSelect.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
-const props=withDefaults(defineProps<{state:Snapshot;active:boolean;refreshKey?:number;target?:{accountId?:string;conversationId?:string};displaySupported?:boolean;displayBusyIds?:string[];displayErrors?:Record<string,string>;displayDrafts?:Record<string,boolean>}>(),{refreshKey:0,displaySupported:false,displayBusyIds:()=>[],displayErrors:()=>({}),displayDrafts:()=>({})}),emit=defineEmits<{refresh:[];error:[unknown];notice:[string];'open-conversation':[id:string];'open-plugin':[id:string];display:[id:string,shown:boolean]}>()
+const designPreview=inject('suna-design-preview',false)
+const props=withDefaults(defineProps<{state:Snapshot;active:boolean;loadedRecordScope?:string;refreshKey?:number;target?:{accountId?:string;conversationId?:string};displaySupported?:boolean;displayBusyIds?:string[];displayErrors?:Record<string,string>;displayDrafts?:Record<string,boolean>}>(),{refreshKey:0,displaySupported:false,displayBusyIds:()=>[],displayErrors:()=>({}),displayDrafts:()=>({})}),emit=defineEmits<{refresh:[];error:[unknown];notice:[string];'open-conversation':[id:string];'record-scope':[id:string];'open-plugin':[id:string];display:[id:string,shown:boolean]}>()
 const selectedAccountId=ref(''),recordId=ref(''),accountSearch=ref(''),recordSearch=ref(''),accountError=ref(''),accountsLoading=ref(false),detail=ref<HTMLElement>(),accountList=ref<HTMLElement>(),accountScroll=ref<HTMLElement>()
 const accountScrollPositions=new Map<string,number>()
 function rememberAccountScroll(){if(selectedAccountId.value&&accountScroll.value)accountScrollPositions.set(selectedAccountId.value,accountScroll.value.scrollTop)}
@@ -22,6 +24,7 @@ const visibleAccounts=computed(()=>{const term=accountSearch.value.trim().toLoca
 const accountChats=computed<Conversation[]>(()=>accountConversations(props.state.conversations,selectedAccountId.value))
 const visibleChats=computed(()=>{const term=recordSearch.value.trim().toLocaleLowerCase();return accountChats.value.filter(conversation=>!term||channelConversationName(conversation).toLocaleLowerCase().includes(term)||String(conversation.display?.preview??conversation.lastMessage??'').toLocaleLowerCase().includes(term))})
 const recordConversation=computed<Conversation|undefined>(()=>accountRecordConversation(props.state.conversations,selectedAccountId.value,recordId.value))
+watch(()=>props.active?recordConversation.value?.id??'':'',id=>emit('record-scope',id),{immediate:true})
 const recordMessages=computed(()=>recordConversation.value?props.state.messages.filter(message=>message.conversationId===recordConversation.value!.id):[])
 const shownCount=computed(()=>accountChats.value.filter(conversation=>(conversation as Conversation&{showInMainList?:boolean}).showInMainList===true).length)
 function shownInMain(conversation:Conversation){if(Object.hasOwn(props.displayDrafts,conversation.id))return props.displayDrafts[conversation.id];return (conversation as Conversation&{showInMainList?:boolean}).showInMainList===true}
@@ -55,7 +58,7 @@ async function retryTarget(){
  try{
   // Only an explicit fresh read can establish that a validated target vanished;
   // no timeout or initially incomplete parent snapshot is treated as absence.
-  const [snapshot]=await Promise.all([request<Snapshot>('/snapshot'),load()])
+  const [snapshot]=await Promise.all([request<Snapshot>('/snapshot?scope=management'),load()])
   if(disposed||revision!==targetReadRevision)return
   const result=resolveAccountRecordTarget(snapshot.conversations,connections.value,target,{fresh:true})
   if(result.status==='error'){targetPending=result.pending;targetStatus.value={kind:'error',message:targetMessage(result.reason!)}}
@@ -69,9 +72,9 @@ const plugins=ref<any[]>([]),connections=ref<any[]>([]),file=ref<HTMLInputElemen
 let poll:ReturnType<typeof setInterval>|undefined
 const selected=computed(()=>plugins.value.find(p=>p.id===pluginId.value)),statuses:Record<string,string>={disconnected:'未连接',connecting:'连接中',connected:'已连接','waiting-webhook':'等待事件','waiting-login':'等待登录',reconnecting:'重新连接中','login-expired':'登录已过期',error:'连接异常'}
 let loadingAccounts=false,refreshQueued=false
-async function load(){if(disposed)return;if(import.meta.env.DEV&&new URLSearchParams(location.search).has('preview'))return;if(loadingAccounts){refreshQueued=true;return}loadingAccounts=true;accountsLoading.value=!loaded.value;try{const r=await request('/channels');plugins.value=r.plugins??[];connections.value=r.connections??[];loaded.value=true;accountError.value='';if(!connections.value.some(account=>account.accountId===selectedAccountId.value)){selectedAccountId.value=connections.value[0]?.accountId??'';recordId.value=''}applyTarget()}catch(e){accountError.value=e instanceof Error?e.message:String(e);emit('error',e)}finally{loadingAccounts=false;accountsLoading.value=false;if(refreshQueued){refreshQueued=false;if(props.active)void load()}}}
+async function load(){if(disposed)return;if(loadingAccounts){refreshQueued=true;return}loadingAccounts=true;accountsLoading.value=!loaded.value;try{const r=await request('/channels');plugins.value=r.plugins??[];connections.value=r.connections??[];loaded.value=true;accountError.value='';if(!connections.value.some(account=>account.accountId===selectedAccountId.value)){selectedAccountId.value=connections.value[0]?.accountId??'';recordId.value=''}applyTarget()}catch(e){accountError.value=e instanceof Error?e.message:String(e);emit('error',e)}finally{loadingAccounts=false;accountsLoading.value=false;if(refreshQueued){refreshQueued=false;if(props.active&&!isWindowHidden())void load()}}}
 watch(()=>props.refreshKey,()=>{if(props.active)void load()})
-watch(()=>props.active,v=>{clearInterval(poll);if(v){void load();poll=setInterval(load,5000)}},{immediate:true});onBeforeUnmount(()=>{disposed=true;targetReadRevision++;refreshQueued=false;clearInterval(poll)})
+watch(()=>props.active,v=>{clearInterval(poll);if(v){void load();if(!designPreview)poll=setInterval(()=>{if(!isWindowHidden()&&!loadingAccounts)void load()},5000)}},{immediate:true});onBeforeUnmount(()=>{disposed=true;targetReadRevision++;refreshQueued=false;clearInterval(poll)})
 function configure(plugin:any,account?:any){if(!plugin)return;pluginId.value=plugin.id;accountId.value=account?.accountId??'';characterId.value=account?.characterId??props.state.characters[0]?.id??'';config.value=Object.fromEntries(Object.entries(plugin.configSchema??{}).map(([k,s]:any)=>[k,account?.config?.[k]??s.default??'']));dialog.value=true}
 async function install(e:Event){const input=e.target as HTMLInputElement,f=input.files?.[0];if(!f)return;busy.value='import';try{await upload('/channels/import',f);await load();emit('notice','渠道插件已安装')}catch(e){emit('error',e)}finally{busy.value='';input.value=''}}
 async function save(){if(busy.value||!characterId.value)return;busy.value='save';try{const payload={pluginId:pluginId.value,characterId:characterId.value,config:Object.fromEntries(Object.entries(config.value).filter(([k,v])=>selected.value?.configSchema?.[k]?.type!=='secret'||v))};if(accountId.value)await request(`/channels/accounts/${encodeURIComponent(accountId.value)}`,payload,'PATCH');else await request('/channels/accounts',payload);dialog.value=false;await load();emit('refresh');emit('notice','渠道配置已保存')}catch(e){emit('error',e)}finally{busy.value=''}}
@@ -80,7 +83,7 @@ async function showQr(account:string){const result=await command(account,'qr');i
 async function checkQr(){const result=await command(qrAccount.value,'poll');if(result){qr.value={...qr.value,...result};if(['confirmed','connected'].includes(result.status)){qrOpen.value=false;emit('notice',result.connectionStatus==='connected'?'账号已连接':'扫码已完成，账号正在连接')}}}
 async function remove(){if(busy.value)return;busy.value='remove';try{await request(`/channels/accounts/${encodeURIComponent(removeId.value)}`,undefined,'DELETE');removeOpen.value=false;await load();emit('refresh')}catch(e){emit('error',e)}finally{busy.value=''}}
 </script>
-<template><section class="channels-page channel-manager business-page">
+<template><section class="channels-page channel-manager grok-business">
   <aside class="channel-accounts" aria-label="频道账号">
     <header class="channel-accounts-toolbar"><label class="channel-account-search"><Icon name="search" :size="16"/><input v-model="accountSearch" aria-label="搜索频道账号" placeholder="搜索账号"/></label><button class="icon-button" aria-label="导入渠道插件" :disabled="busy==='import'" @click="file?.click()"><Icon name="plus" :size="18"/></button></header>
     <input ref="file" hidden aria-hidden="true" tabindex="-1" type="file" accept=".zip" @change="install"/>
@@ -93,7 +96,7 @@ async function remove(){if(busy.value)return;busy.value='remove';try{await reque
   <section ref="detail" tabindex="-1" class="channel-account-detail" :aria-label="recordConversation?'频道会话记录':'频道账号详情'">
     <div v-if="targetStatus" class="channel-target-status" :class="{'is-error':targetStatus.kind==='error'}" :role="targetStatus.kind==='error'?'alert':'status'"><span>{{targetStatus.message}}</span><button class="text-button" :disabled="targetReloading" @click="retryTarget">{{targetReloading?'正在读取…':'重新读取'}}</button></div>
     <template v-if="selectedAccount">
-      <template v-if="recordConversation"><header class="channel-record-header"><button class="text-button" @click="closeRecords"><Icon name="back" :size="16"/>返回账号</button><span><strong>{{channelConversationName(recordConversation)}}</strong><small>{{accountName(selectedAccount)}}</small></span><button class="button" @click="emit('open-conversation',recordConversation.id)">打开对话<Icon name="arrow" :size="16"/></button></header><MessageTimeline :messages="recordMessages" :conversation="recordConversation" :characters="state.characters" :active-runs="[]" :pending="[]" :active="active" :design-preview="false"><p v-if="!recordMessages.length" class="channel-empty">暂无消息记录</p></MessageTimeline></template>
+      <template v-if="recordConversation"><header class="channel-record-header"><button class="text-button" @click="closeRecords"><Icon name="back" :size="16"/>返回账号</button><span><strong>{{channelConversationName(recordConversation)}}</strong><small>{{accountName(selectedAccount)}}</small></span><button class="button" @click="emit('open-conversation',recordConversation.id)">打开对话<Icon name="arrow" :size="16"/></button></header><MessageTimeline :messages="recordMessages" :conversation="recordConversation" :characters="state.characters" :active-runs="[]" :pending="[]" :active="active" :design-preview="false"><p v-if="!recordMessages.length" class="channel-empty">{{loadedRecordScope!==undefined&&loadedRecordScope!==recordConversation.id?'正在读取会话记录…':'暂无消息记录'}}</p></MessageTimeline></template>
       <div v-else ref="accountScroll" class="channel-account-scroll" @scroll="rememberAccountScroll">
         <header class="channel-account-title"><Icon :name="platformIcon(selectedPlugin?.platform??selectedAccount.platform)" :size="36"/><div><h1>{{accountName(selectedAccount)}}</h1><p><span class="status-dot" :class="{online:selectedAccount.status==='connected'}"/>{{statuses[selectedAccount.status]??selectedAccount.status}}</p></div><button class="icon-button" aria-label="编辑频道账号" :disabled="!selectedPlugin" @click="configure(selectedPlugin,selectedAccount)"><Icon name="settings" :size="18"/></button></header>
         <p v-if="selectedAccount.detail||selectedAccount.error" class="inline-error">{{typeof selectedAccount.detail==='string'?selectedAccount.detail:selectedAccount.error}}</p>
@@ -106,7 +109,7 @@ async function remove(){if(busy.value)return;busy.value='remove';try{await reque
 <Modal :open="dialog" :title="accountId?'编辑渠道':'连接渠道账号'" @close="!busy&&(dialog=false)"><form @submit.prevent="save"><p class="dialog-description">{{selected?.name}}</p><label class="field">绑定角色<CustomSelect v-model="characterId" aria-label="绑定角色" :disabled="Boolean(busy)" :options="state.characters.map(person=>({value:person.id,label:person.name}))"/></label><label v-for="(schema,key) in selected?.configSchema" :key="key" class="field">{{schema.label}}<input v-model="config[key]" :disabled="Boolean(busy)" :type="schema.type==='secret'?'password':'text'" :autocomplete="schema.type==='secret'?'new-password':'off'" :required="schema.required&&(!accountId||schema.type!=='secret')" :placeholder="schema.type==='secret'&&accountId?'留空保留已保存的值':schema.default??''"/></label><footer class="form-footer"><button class="button primary" :disabled="Boolean(busy)||!characterId"><Icon name="save" :size="16"/>{{busy==='save'?'保存中…':'保存配置'}}</button></footer></form></Modal>
 <Modal :open="qrOpen" title="扫码连接" @close="qrOpen=false"><div class="qr-content"><img v-if="qrImage" :src="qrImage" width="240" height="240" alt="账号登录二维码"/><p>{{qr?.message??'请使用对应的手机应用扫描二维码，并确认登录。'}}</p><p v-if="qr?.status" class="muted">{{({wait:'等待扫码',scaned:'已扫码，等待确认',expired:'二维码已过期',need_verifycode:'请在手机上完成验证'} as Record<string,string>)[qr.status]??qr.status}}</p><div class="button-row"><button class="button" :disabled="Boolean(busy)" @click="showQr(qrAccount)"><Icon name="refresh" :size="16"/>刷新二维码</button><button class="button primary" :disabled="Boolean(busy)" @click="checkQr"><Icon name="check" :size="16"/>我已确认登录</button></div></div></Modal>
 <Modal :open="removeOpen" title="移除这个账号？" @close="!busy&&(removeOpen=false)"><p>账号会断开连接并移除本地配置，已有对话仍会保留。</p><footer class="form-footer"><button class="button" :disabled="Boolean(busy)" @click="removeOpen=false">保留</button><button class="button danger" :disabled="Boolean(busy)" @click="remove"><Icon name="delete" :size="16"/>移除账号</button></footer></Modal></section></template>
-<style src="../business-components.css"></style>
+<style src="../grok-business.css"></style>
 <style scoped>
 .channel-manager{display:flex;flex-direction:row;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:var(--sand-bg-pane)}
 .channel-accounts{display:flex;flex-direction:column;flex:0 0 216px;width:216px;min-width:0;min-height:0;border-right:.5px solid var(--sand-border-primary-translucent);background:var(--sand-bg-sidebar)}

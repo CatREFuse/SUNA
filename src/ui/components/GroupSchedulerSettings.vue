@@ -8,17 +8,16 @@ import Icon from './Icon.vue'
 const props=defineProps<{settings:Snapshot['settings'];active:boolean;supported?:boolean}>()
 const emit=defineEmits<{refresh:[];notice:[string]}>()
 type Key=keyof ChannelGroupSchedulerSettings
-type NumericKey='historyLimit'|'directDebounceMs'|'followupBatches'|'idleMs'|'messageThreshold'|'maxAutoTurns'|'runTimeoutMs'|'decisionTimeoutMs'|'decisionRetryCount'
+type NumericKey='historyLimit'|'directDebounceMs'|'followupBatches'|'idleMs'|'messageThreshold'|'maxAutoTurns'|'decisionTimeoutMs'|'decisionRetryCount'
 type Draft=Partial<Record<Key,string|boolean|null>>
 const switches=[{key:'enabled',label:'启用调度器'},{key:'humanMessages',label:'人类普通消息触发'},{key:'characterMessages',label:'角色消息触发'}] as const
 const numbers:Array<{key:NumericKey;label:string;min:number;max:number;unit:string;factor:number}>=[
  {key:'historyLimit',label:'回复回溯最大条数',min:1,max:1000,unit:'条',factor:1},
- {key:'directDebounceMs',label:'防抖期',min:0,max:60000,unit:'秒',factor:1000},
+ {key:'directDebounceMs',label:'后续消息防抖期',min:0,max:60000,unit:'秒',factor:1000},
  {key:'followupBatches',label:'回复监听',min:0,max:20,unit:'条',factor:1},
  {key:'idleMs',label:'等待时间',min:10,max:300000,unit:'秒',factor:1000},
  {key:'messageThreshold',label:'等待条数',min:1,max:1000,unit:'条',factor:1},
  {key:'maxAutoTurns',label:'角色自动接话次数',min:0,max:20,unit:'次',factor:1},
- {key:'runTimeoutMs',label:'角色运行超时',min:1000,max:900000,unit:'秒',factor:1000},
  {key:'decisionTimeoutMs',label:'单次判断超时',min:1000,max:120000,unit:'秒',factor:1000},
  {key:'decisionRetryCount',label:'失败重试次数',min:0,max:3,unit:'次',factor:1},
 ]
@@ -145,7 +144,7 @@ async function save(){
  <section class="group-scheduler-settings" aria-label="Channel 群聊调度设置">
   <template v-if="!ready"><div class="scheduler-unavailable"><p role="status">{{busy?'正在读取群聊设置…':error||'当前服务尚未提供 Channel 群聊调度设置'}}</p><button type="button" class="button" :disabled="busy" @click="reload"><Icon name="refresh" :size="16"/>重新读取</button></div></template>
   <form v-else @submit.prevent="save">
-   <p class="scheduler-scope">仅用于 Channel 群聊。@ 和唤醒词等待触发者补充后直接回复。</p>
+   <p class="scheduler-scope">仅用于 Channel 群聊。@ 角色或在正文中使用角色名、唤醒词时，由角色直接决定是否回复。</p>
    <SettingsGroup title="Channel 群聊">
     <div v-for="item in switches" :key="item.key" class="settings-card-row">
      <label :for="`scheduler-${item.key}`">{{item.label}}</label>

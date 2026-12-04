@@ -62,8 +62,10 @@ export async function resolveCardDNS(hostname, { signal, request = https.request
   return [...new Set(answers.map(answer => answer.data))].map(address => ({ address, family: 4 }));
 }
 
-/** Public pages only; never forwards QQ credentials, cookies or caller headers. */
-export async function fetchCardPage(value, { signal, lookup = dnsLookup, request, resolvePublic = resolveCardDNS, maxBytes = 512 * 1024, timeoutMs = 6000 } = {}) {
+const pageTypes = ['text/html', 'application/xhtml+xml', 'text/plain'];
+const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+async function fetchPublicResource(value, types, { signal, lookup = dnsLookup, request, resolvePublic = resolveCardDNS, maxBytes = 512 * 1024, imageMaxBytes, consume, consumeImage, timeoutMs = 6000 } = {}) {
   const deadline = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
   for (let hop = 0; hop < 4; hop++) {
     deadline.throwIfAborted();
@@ -76,16 +78,20 @@ export async function fetchCardPage(value, { signal, lookup = dnsLookup, request
     const result = await bounded(() => new Promise((resolve, reject) => {
       const req = (request ?? (url.protocol === 'https:' ? https.request : http.request))(url, {
         method: 'GET', agent: false, signal: deadline,
-        headers: { accept: 'text/html,text/plain', 'accept-encoding': 'identity', 'user-agent': 'Sandbook-CardReader/1.0' },
+        headers: { accept: types ? types.join(',') : '*/*', 'accept-encoding': 'identity', 'user-agent': 'Sandbook-CardReader/1.0' },
         lookup: (_hostname, options, callback) => callback(null, options.all ? [addresses[0]] : addresses[0].address, addresses[0].family),
       }, res => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode)) { const location = res.headers.location; res.destroy(); if (typeof location !== 'string' || !location) { reject(new Error('卡片跳转无效')); return; } resolve({ location }); return; }
         const mime = String(res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-        if (res.statusCode !== 200 || !['text/html', 'application/xhtml+xml', 'text/plain'].includes(mime) || (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity') || Number(res.headers['content-length'] ?? 0) > maxBytes) { res.destroy(); reject(new Error('卡片网页不可用')); return; }
+        if(res.statusCode!==200){const status=res.statusCode;res.destroy();reject(Object.assign(new Error('上游 HTTP '+status),{code:'CHANNEL_SOURCE_HTTP',upstreamStatus:status}));return;}
+        const limit = imageMaxBytes && imageTypes.includes(mime) ? imageMaxBytes : maxBytes;
+        if ((types && !types.includes(mime)) || (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity') || Number(res.headers['content-length'] ?? 0) > limit) { res.destroy(); reject(new Error('卡片网页不可用')); return; }
+        const consumer=consume??(imageTypes.includes(mime)?consumeImage:undefined);
+        if(consumer){consumer(res,deadline).then(file=>resolve({file,mime}),reject);return;}
         let size = 0; const chunks = [];
-        res.on('data', chunk => { size += chunk.length; if (size > maxBytes) { res.destroy(); reject(new Error('卡片网页大小超限')); } else chunks.push(chunk); });
+        res.on('data', chunk => { size += chunk.length; if (size > limit) { res.destroy(); reject(new Error('卡片网页大小超限')); } else chunks.push(chunk); });
         res.on('error', reject); res.on('aborted', () => reject(new Error('卡片读取中断')));
-        res.on('end', () => resolve({ data: Buffer.concat(chunks).toString('utf8'), mime }));
+        res.on('end', () => resolve({ data: Buffer.concat(chunks), mime }));
       });
       req.on('error', reject); req.end();
     }), deadline);
@@ -94,9 +100,36 @@ export async function fetchCardPage(value, { signal, lookup = dnsLookup, request
       if (url.protocol === 'https:' && next.protocol !== 'https:') fail();
       value = next.href; continue;
     }
-    const page = extractCardPage(result.data, result.mime);
-    if (!page.text) fail();
-    return { url: url.href, ...page };
+    return { url: url.href, ...result };
   }
   fail();
 }
+
+/** Public pages only; never forwards credentials, cookies or caller headers. */
+export async function fetchCardPage(value, options) {
+  const result = await fetchPublicResource(value, pageTypes, options);
+  const page = extractCardPage(result.data.toString('utf8'), result.mime);
+  if (!page.text) fail();
+  return { url: result.url, ...page };
+}
+
+export async function fetchPublicImageFromPage(value, {signal,lookup,request,resolvePublic,consumeImage} = {}) {
+  const options={signal,lookup,request,resolvePublic,consumeImage,imageMaxBytes:Number.MAX_SAFE_INTEGER,timeoutMs:10000};
+  const page = await fetchPublicResource(value, [...pageTypes,...imageTypes], options);
+  if(imageTypes.includes(page.mime))return {...(page.file?{image:page.file}:{bytes:page.data}),sourceUrl:page.url,imageUrl:page.url};
+  const html = page.data.toString('utf8');
+  let image;
+  for (const tag of html.match(/<meta\s[^>]+>/gi) ?? []) {
+    const attributes = Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)]
+      .map(([,name,double,single,bare]) => [name.toLowerCase(),decode(double ?? single ?? bare)]));
+    if (/^(?:og:image(?::secure_url)?|twitter:image)$/i.test(attributes.property ?? attributes.name ?? '') && attributes.content) {
+      image = new URL(attributes.content, page.url);
+      break;
+    }
+  }
+  if (!image || new URL(page.url).protocol === 'https:' && image.protocol !== 'https:') fail();
+  const result = await fetchPublicResource(image.href, imageTypes, options);
+  return {...(result.file?{image:result.file}:{bytes:result.data}),sourceUrl:page.url,imageUrl:result.url};
+}
+
+export const fetchChannelSource = (value, options) => fetchPublicResource(value, null, options);

@@ -50,11 +50,12 @@ function imageSize(bytes, extension) {
   if (!width || !height || width > 16384 || height > 16384 || width * height > 64 * 1024 * 1024) throw new Error('图片格式无效或尺寸超限（最多 6400 万像素）');
   return { width, height };
 }
-function inspectVrm(bytes) {
-  if (bytes.length < 24 || bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) throw new Error('VRM 必须是完整的 GLB 2.0 文件');
-  const length = bytes.readUInt32LE(12); if (length > 8 * 1024 * 1024 || 20 + length > bytes.length) throw new Error('VRM 元数据无效');
-  let model; try { model = JSON.parse(bytes.toString('utf8', 20, 20 + length).trim()); } catch { throw new Error('VRM 元数据无效'); }
-  if (!model.extensions?.VRM && !model.extensions?.VRMC_vrm) throw new Error('文件缺少 VRM 角色扩展');
+export function inspectModel(bytes, requireVrm=true) {
+  if (bytes.length < 24 || bytes.toString('ascii', 0, 4) !== 'glTF' || bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) throw new Error('模型必须是完整的 GLB 2.0 文件');
+  const length = bytes.readUInt32LE(12); if (length > 8 * 1024 * 1024 || 20 + length > bytes.length) throw new Error('3D 模型元数据无效');
+  let model; try { model = JSON.parse(bytes.toString('utf8', 20, 20 + length).trim()); } catch { throw new Error('3D 模型元数据无效'); }
+  if (!requireVrm && (model.asset?.version!=='2.0' || !model.meshes?.length || !model.scenes?.length)) throw Error('GLB 缺少可显示的网格或场景');
+  if (requireVrm && !model.extensions?.VRM && !model.extensions?.VRMC_vrm) throw new Error('文件缺少 VRM 角色扩展');
   for (const resource of [...(model.buffers ?? []), ...(model.images ?? [])]) if (resource.uri && !/^data:(?:image\/(?:png|jpeg|webp)|application\/octet-stream);base64,[A-Za-z0-9+/=]+$/.test(resource.uri)) throw new Error('VRM 需内嵌模型与纹理，不能引用外部地址');
   return model.extensions?.VRMC_vrm ? '1' : '0';
 }
@@ -84,19 +85,18 @@ function inspectLive2d(files) {
 export function createAssetStore({ dataDir }) {
   if (!dataDir) throw new Error('ASSET_DATA_DIR_REQUIRED');
   const root = path.resolve(dataDir, 'assets');
-  return {
-    async importAsset({ name, data, columns = 1, rows = 1, fps = 8 }) {
-      if (typeof name !== 'string' || !name.trim() || name.length > 250 || typeof data !== 'string' || data.length > Math.ceil(MAX_BYTES / 3) * 4 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) throw new Error('素材文件名或 Base64 内容无效');
-      const bytes = Buffer.from(data, 'base64'); if (!bytes.length || bytes.length > MAX_BYTES || bytes.toString('base64') !== data) throw new Error('素材大小超限或内容无效（最多 160 MB）');
+  async function persist({name,columns=1,rows=1,fps=8},bytes) {
+    if(typeof name!=='string'||!name.trim()||name.length>250||!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>MAX_BYTES)
+      throw Error('素材文件名、大小或内容无效（最多 160 MB）');
       const extension = path.extname(name).toLowerCase(), id = randomUUID();
       let type, entry, files, extra = {};
       if (['.png', '.webp', '.gif'].includes(extension)) {
         const { width, height } = imageSize(bytes, extension);
         if (![columns, rows, fps].every(Number.isInteger) || columns < 1 || rows < 1 || columns > 64 || rows > 64 || fps < 1 || fps > 60 || width % columns || height % rows) throw new Error('帧动画行列必须均分图片，帧率范围为 1–60');
         type = 'frames'; entry = `image${extension}`; files = new Map([[entry, bytes]]); extra = { columns, rows, fps };
-      } else if (extension === '.vrm') { inspectVrm(bytes); type = 'vrm'; entry = 'model.vrm'; files = new Map([[entry, bytes]]); }
+      } else if (extension === '.vrm' || extension === '.glb') { inspectModel(bytes,extension === '.vrm'); type = extension.slice(1); entry = 'model'+extension; files = new Map([[entry, bytes]]); }
       else if (extension === '.zip') { const result = inspectLive2d(readAssetZip(bytes)); type = 'live2d'; entry = result.entry; files = result.files; }
-      else throw new Error('支持 PNG、WebP、GIF、VRM 或 Live2D ZIP');
+      else throw new Error('支持 PNG、WebP、GIF、GLB、VRM 或 Live2D ZIP');
       await fs.mkdir(root, { recursive: true, mode: 0o700 });
       const temp = await fs.mkdtemp(path.join(root, '.import-')), destination = path.join(root, id);
       try {
@@ -105,6 +105,30 @@ export function createAssetStore({ dataDir }) {
         await fs.writeFile(path.join(temp, '.asset.json'), JSON.stringify({ ...asset, importedAt: new Date().toISOString(), sha256: digest(bytes) }), { mode: 0o600 });
         await fs.rename(temp, destination); return asset;
       } catch (error) { await fs.rm(temp, { recursive: true, force: true }); throw error; }
+  }
+  return {
+    importBytes: persist,
+
+    async importAsset({ name, data, columns = 1, rows = 1, fps = 8 }) {
+      if (typeof name !== 'string' || !name.trim() || name.length > 250 || typeof data !== 'string' || data.length > Math.ceil(MAX_BYTES / 3) * 4 + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) throw new Error('素材文件名或 Base64 内容无效');
+      const bytes = Buffer.from(data, 'base64'); if (!bytes.length || bytes.length > MAX_BYTES || bytes.toString('base64') !== data) throw new Error('素材大小超限或内容无效（最多 160 MB）');
+      return persist({name,columns,rows,fps},bytes);
+    },
+    async validateFrameOutfit(url,layout){
+      const filename=await this.resolveUrlPath(url),extension=path.extname(filename).toLowerCase();
+      if(!['.png','.gif','.webp'].includes(extension))throw Error('帧动画素材无效');
+      const {width,height}=imageSize(await fs.readFile(filename),extension);
+      if(width%layout.columns||height%layout.rows)throw Error('帧动画行列必须均分图片');
+    },
+    async readImportedAsset(url) {
+      const filename = await this.resolveUrlPath(url);
+      const canonicalRoot = await fs.realpath(root);
+      const id = path.relative(canonicalRoot, filename).split(path.sep)[0];
+      const manifestPath = path.join(canonicalRoot, id, '.asset.json');
+      if (!(await fs.lstat(manifestPath)).isFile()) throw new Error('素材记录无效');
+      const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      if (manifest.url !== url) throw new Error('素材记录无效');
+      return manifest;
     },
     async resolveUrlPath(relative) {
       if (typeof relative !== 'string') throw new Error('素材路径无效');

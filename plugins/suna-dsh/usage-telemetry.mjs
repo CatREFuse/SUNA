@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+import {tracedStream,markHarnessDelta} from './stream-timing.mjs';
 // Read-only accounting at DSH's public LLM and assistant-stream seams. This
 // module never retains prompts, output text, tool arguments, or credentials.
 const count = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -85,7 +87,7 @@ export function createRuntimeUsageTelemetry({runId,sessionId,provider,model,reas
     return {id:record.id,category:record.category,kind:record.kind,stage:record.stage ?? null,sessionId,attemptId:record.attemptId,
       turn:record.turn,step:record.step,compactionId:record.compactionId ?? null,sessionSequence:record.sessionSequence ?? null,
       providerId:null,upstreamProvider:record.upstreamProvider,modelId:record.modelId,reasoningEffort:record.reasoningEffort,status:record.status,
-      dispatchedAt:iso(record.start),finishedAt:iso(record.end),usage,
+      streamTraceId:record.streamTraceId,harnessFirst:record.harnessFirst,dispatchedAt:iso(record.start),finishedAt:iso(record.end),usage,
       timing:{ttftMs,generationMs,totalMs,tps:usage.output !== null && generationMs !== null ? usage.output * 1000 / generationMs : null,scope:record.scope}};
   }
   function emit(record, fallback) {
@@ -108,7 +110,7 @@ export function createRuntimeUsageTelemetry({runId,sessionId,provider,model,reas
       currentAttempt = record;
     } else {
       const record = attempts.get(value.attemptId); if (!record || record.emitted) return;
-      if (value.type === 'chunk') chunk(record,value.chunk,timestamp(value.time));
+      if (value.type === 'chunk') { if(record.harnessFirst)markHarnessDelta(record.harnessFirst,value.chunk); chunk(record,value.chunk,timestamp(value.time)); }
       if (value.type === 'end') { record.sessionSequence = count(value.outcome?.seq); emit(record,value.outcome?.kind === 'abandoned' ? 'unknown' : 'completed'); }
     }
   }
@@ -153,7 +155,8 @@ export function createRuntimeUsageTelemetry({runId,sessionId,provider,model,reas
         : currentAttempt;
       record.upstreamProvider = label(options.provider); record.modelId = label(options.model); record.reasoningEffort = label(options.reasoningEffort);
       record.start = timestamp(clock()); record.scope = 'dsh-llm-stream';
-      try { for await (const value of next()) { chunk(record,value,timestamp(clock())); yield value; } }
+      record.streamTraceId = randomUUID(); record.harnessFirst = {};
+      try { for await (const value of tracedStream(record.streamTraceId,next)) { chunk(record,value,timestamp(clock())); yield value; } }
       catch (error) { record.status = options.signal?.aborted ? 'canceled' : 'failed'; throw error; }
       finally {
         record.end ??= timestamp(clock());

@@ -3,17 +3,29 @@
 export const RUNTIME_NATIVE_PROTOCOL='SUNA_RUNTIME_NATIVE_V2';
 const DENIED='本轮原生执行已失效。';
 const blocked=()=>({kind:'block',feedback:[{type:'text',text:DENIED}]});
-export function installRuntimeNativeExecution(ctx,{run,agent,enabledNames=[],clientNames=[],signal,maxCalls=128}={}){
+export function installRuntimeNativeExecution(ctx,{run,agent,enabledNames=[],clientNames=[],signal,maxCalls=128,onDenied}={}){
  if(!run||!agent||!Number.isSafeInteger(maxCalls)||maxCalls<1)throw new TypeError('Runtime execution binding required');
- const enabled=new Set(enabledNames),clients=new Set(clientNames),states=new Map(),seen=new Set(),abort=new AbortController(),disposers=[];let closed=false;
+ const enabled=new Set(enabledNames),clients=new Set(clientNames),states=new Map(),seen=new Set(),abort=new AbortController(),disposers=[];let closed=false,reported=false;
  const native=exec=>!clients.has(exec.name);
- const current=exec=>!closed&&!abort.signal.aborted&&!signal?.aborted&&!run.canceled&&!run.settling&&!run.nativeRevoked&&!run.authorityRestricted&&run.nativeLifecycle?.alive()!==false&&exec.agent===agent&&!exec.signal.aborted&&enabled.has(exec.name);
- const bound=(exec,state)=>current(exec)&&state&&state.token===exec.token&&state.agent===exec.agent&&state.name===exec.name&&state.callId===exec.callId&&state.rootCallId===exec.rootCallId;
+ function denied(reason){
+  if(!reported){reported=true;onDenied?.(reason);}
+  return false;
+ }
+ function current(exec){
+  if(run.nativeRevoked)return denied(run.nativeRevocationReason??'run-revoked');
+  if(run.canceled||run.settling||run.authorityRestricted)return denied('run-restricted');
+  if(closed||abort.signal.aborted||signal?.aborted||exec.signal.aborted)return denied('execution-aborted');
+  if(run.nativeLifecycle?.alive()===false)return denied(run.nativeRevocationReason??'heartbeat-expired');
+  if(exec.agent!==agent)return denied('agent-mismatch');
+  return enabled.has(exec.name)||denied('tool-not-mounted');
+ }
+ const bound=(exec,state)=>current(exec)&&((state&&state.token===exec.token&&state.agent===exec.agent&&state.name===exec.name&&state.callId===exec.callId&&state.rootCallId===exec.rootCallId)||denied('call-binding-mismatch'));
  const revoke=()=>abort.abort(new Error(DENIED));
  signal?.addEventListener('abort',revoke,{once:true});if(signal?.aborted)revoke();
  disposers.push(ctx.on('tools/pre-execute',async(exec,next)=>{
   if(!native(exec))return next();
-  if(!current(exec)||seen.has(exec.token)||seen.size>=maxCalls)return {kind:'deny',reason:DENIED};
+  if(!current(exec))return {kind:'deny',reason:DENIED};
+  if(seen.has(exec.token)||seen.size>=maxCalls){denied(seen.has(exec.token)?'token-replay':'call-limit');return {kind:'deny',reason:DENIED};}
   seen.add(exec.token);const state={token:exec.token,agent:exec.agent,name:exec.name,callId:exec.callId,rootCallId:exec.rootCallId,phase:'checking'};states.set(exec.token,state);
   const decision=await next();
   if(!bound(exec,state))return {kind:'deny',reason:DENIED};
@@ -23,7 +35,7 @@ export function installRuntimeNativeExecution(ctx,{run,agent,enabledNames=[],cli
  disposers.push(ctx.tools.guard(exec=>native(exec)&&!bound(exec,states.get(exec.token))?DENIED:undefined));
  disposers.push(ctx.on('tools/execute',async(exec,next)=>{
   if(!native(exec))return next();
-  const state=states.get(exec.token);if(!bound(exec,state)||state.phase!=='admitted')throw new Error(DENIED);
+  const state=states.get(exec.token);if(!bound(exec,state))throw new Error(DENIED);if(state.phase!=='admitted'){denied('call-not-admitted');throw new Error(DENIED);}
   const original=exec.signal;exec.signal=AbortSignal.any([original,abort.signal,...signal?[signal]:[]]);
   try{const result=await next();if(!bound(exec,state))throw new Error(DENIED);return result;}finally{exec.signal=original;}
  },{prepend:true}));

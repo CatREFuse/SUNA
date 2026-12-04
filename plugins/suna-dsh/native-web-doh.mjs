@@ -90,7 +90,7 @@ export async function revalidatePublicAddressSnapshot({provider,snapshot,signal,
 
 /** Strict per-question chain admission. No unrelated records, mixed RR types,
  * private answers or unresolved CNAME tail can become a destination. */
-export function parseDohAnswer(payload,{hostname,type,dependencies}){
+export function parseDohAnswer(payload,{hostname,type,dependencies,isIPv4MappedAddress=address=>dependencies.ipaddr.parse(address).isIPv4MappedAddress()}){
   const expected=publicDnsHostname(hostname),fail=()=>{throw dnsError(dependencies);};
   if(!expected||![1,28].includes(type)||!payload||typeof payload!=='object'||Array.isArray(payload)||payload.Status!==0||payload.TC!==false||!Array.isArray(payload.Question)||payload.Question.length!==1)fail();
   if(Object.keys(payload).some(key=>!DNS_FIELDS.has(key)))fail();
@@ -118,7 +118,7 @@ export function parseDohAnswer(payload,{hostname,type,dependencies}){
     else{
       const family=type===1?4:6;
       if(isIP(record.data)!==family||!dependencies.isPublicAddress(record.data))throw blocked(dependencies);
-      if(family===6&&dependencies.ipaddr.parse(record.data).isIPv4MappedAddress())throw blocked(dependencies);
+      if(family===6&&isIPv4MappedAddress(record.data))throw blocked(dependencies);
       if(aliases.has(owner))fail();const list=addresses.get(owner)??[];list.push({address:record.data,family});addresses.set(owner,list);
     }
   }

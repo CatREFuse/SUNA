@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm}from'node:fs/promises';import path from'node:path';import os from'node:os';import {createBookServer}from'../src/server.mjs';
+test('HTTP normal send and developer Tone use Client once while Agent remains on runtime',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'tone-server-'));let agents=0,workers=0;const requests=[];
+ const app=await createBookServer({projectRoot:root,dataDir:root,port:0,runtime:{health:async()=>({status:'stopped'}),stop:async()=>{},runWorker:async()=>{workers++;throw Error('Tone must not reach runtime')},run:async({tools})=>{agents++;await tools.send_message({text:'原文'});}},toneClient:{request:async request=>{requests.push(request);return{text:'<dialog>语气结果</dialog>'}}}});
+ t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true})});const bootstrap=await fetch(app.url+'/api/bootstrap').then(r=>r.json());
+ const call=async(url,body,method='POST')=>{const res=await fetch(app.url+'/api'+url,{method,headers:{'content-type':'application/json','x-sandbook-csrf':bootstrap.csrfToken},body:JSON.stringify(body)});assert.equal(res.status,200);return res.json()};
+ const result=await call('/conversations/welcome/messages',{text:'测试请求',requestId:'one'});assert.equal(agents,1);assert.equal(workers,0);assert.equal(requests.length,1);assert.equal(result.runs[0].status,'completed');const snapshot=await fetch(app.url+'/api/snapshot').then(r=>r.json());assert(snapshot.messages.some(m=>m.role==='assistant'&&m.text==='语气结果'));
+ await call('/settings',{developerMode:true},'PATCH');const session=await call('/developer/tests',{characterId:'aiko'});const tested=await call(`/developer/tests/${session.id}/run`,{worker:'tone',input:'<dialog>测试</dialog>'});assert.equal(tested.status,'completed');assert.equal(tested.output,'<dialog>语气结果</dialog>');assert.equal(requests.length,2);assert.equal(workers,0);assert.equal(agents,1);assert.deepEqual(tested.writes,[]);
+});
+
+test('non-Tone background HTTP keeps published routing and asynchronous enqueue contract',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'tone-background-contract-'));let release,entered;const blocked=new Promise(r=>release=r),started=new Promise(r=>entered=r);let request;
+ const app=await createBookServer({projectRoot:root,dataDir:root,port:0,runtime:{health:async()=>({status:'stopped'}),stop:async()=>{},runWorker:async()=>assert.fail('Worker must not enter DSH')},workerClient:{request:async args=>{request=args;entered();await blocked;return{result:{description:'fixture',pad:{p:0,a:0,d:0}}}}}});
+ t.after(async()=>{release();await app.close();await rm(root,{recursive:true,force:true})});const {csrfToken}=await fetch(app.url+'/api/bootstrap').then(r=>r.json());
+ const response=await Promise.race([fetch(app.url+'/api/background/run',{method:'POST',headers:{'content-type':'application/json','x-sandbook-csrf':csrfToken},body:JSON.stringify({name:'emotion_update',characterId:'aiko',conversationId:'welcome',input:'fixture',wait:true,provider:'unrequested-provider',model:'unrequested-model'})}),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('background enqueue waited for completion')),1000);timer.unref()})]);
+ assert.equal(response.status,200);const receipt=await response.json();assert.equal(receipt.status,'accepted');await started;assert.notEqual(request.provider,'unrequested-provider');assert.notEqual(request.model,'unrequested-model');release();
+});

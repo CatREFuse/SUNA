@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {createBookService} from '../src/core/book-service.mjs';
+
+test('deletion affects this device history, its unread count and preview, and survives restart and repeated ingress', async t=>{
+  const dataDir=await mkdtemp(path.join(tmpdir(),'suna-message-deletion-'));
+  let book=createBookService({dataDir});
+  t.after(async()=>{await book.close();await rm(dataDir,{force:true,recursive:true});});
+  const {id}=book.createConversation({channel:'onebot',kind:'group',channelTarget:{targetId:'fixture'}});
+  const incoming=(messageId,text)=>book.ingestChannelEvent({conversationId:id,messageId,text,sender:{id:'sender',name:'朋友'}});
+  const page=()=>book.snapshot().messages.filter(row=>row.conversationId===id);
+  const summary=()=>book.snapshot().conversations.find(row=>row.id===id);
+  await incoming('one','甲');
+  await incoming('two','乙');
+  const [first,last]=page();
+  assert.throws(()=>book.deleteConversationMessage('welcome',last.id),{code:'MESSAGE_NOT_FOUND'});
+  for(let i=0;i<2;i++)assert.deepEqual(book.deleteConversationMessage(id,last.id),{conversationId:id,messageId:last.id,deleted:true});
+  assert.equal(summary().unreadCount,1);
+  assert.equal(summary().display.preview,'甲');
+  assert.equal(book.resolveReplyMessage({conversationId:id,messageId:last.id}).externalId,'two');
+  assert.equal((await incoming('two','乙')).duplicate,true);
+  await book.close();
+  book=createBookService({dataDir});
+  assert.deepEqual(page().map(row=>row.id),[first.id]);
+  book.deleteConversationMessage(id,first.id);
+  assert.equal(summary().display.preview,'');
+  assert.equal(summary().unreadCount,0);
+  await incoming('three','丙');
+  assert.deepEqual(page().map(row=>row.sequence),[last.sequence+1]);
+});

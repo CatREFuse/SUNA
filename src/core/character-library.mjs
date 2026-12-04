@@ -196,6 +196,7 @@ export async function createCharacterLibrary({ dataDir, validateCharacter } = {}
     },
     async addEmoji({ characterId, name, description = '', data, mime } = {}) {
       name = text(name, '表情包名称', 200).trim(); description = text(description, '表情包描述', 2000, true);
+      if (mime === 'image/apng') mime = 'image/png';
       const buffer = decodeImage(data, mime);
       return run(characterId, async (folder, index) => {
         const row = { id: randomUUID(), characterId, name, description, mime, size: buffer.length, createdAt: new Date().toISOString() };
@@ -203,6 +204,29 @@ export async function createCharacterLibrary({ dataDir, validateCharacter } = {}
         await writeExclusive(filename, buffer);
         try { index.emojis.unshift(row); await indexWrite(folder, index); } catch (error) { await unlink(filename).catch(() => {}); throw error; }
         return row;
+      });
+    },
+    async updateEmoji({characterId,id,name,description} = {}) {
+      validateId(id);
+      name = text(name, '表情包名称', 200).trim();
+      description = text(description, '表情包描述', 2000, true);
+      return run(characterId, async (folder,index) => {
+        const row = index.emojis.find(row => row.id === id);
+        if (!row) fail('LIBRARY_NOT_FOUND','表情包不存在',404);
+        Object.assign(row,{name,description});
+        await indexWrite(folder,index);
+        return row;
+      });
+    },
+    async removeEmoji({characterId,id} = {}) {
+      validateId(id);
+      return run(characterId, async (folder,index) => {
+        const pos = index.emojis.findIndex(row => row.id === id);
+        if (pos < 0) fail('LIBRARY_NOT_FOUND','表情包不存在',404);
+        const [row] = index.emojis.splice(pos,1);
+        await indexWrite(folder,index);
+        await unlink(emojiFile(folder,row)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        return {id,removed:true};
       });
     },
     async listDocuments(input = {}) {

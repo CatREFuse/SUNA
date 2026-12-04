@@ -1,0 +1,5 @@
+.conversation-title .conversation-heading,.conversation-heading{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:auto;height:auto;min-width:0;flex-shrink:1;color:var(--sand-text-primary);max-width:min(100%,400px);min-height:36px;padding:4px 16px 4px 8px;border-radius:999px;background:var(--sand-bg-elevated,var(--surface));box-shadow:inset 0 0 0 .5px var(--sand-border-secondary-translucent,var(--faint))}
+.conversation-title button.conversation-heading:not(:disabled):hover,button.conversation-heading:hover{background:var(--sand-bg-elevated-hover,var(--hover))}
+.conversation-heading>.avatar{width:24px;height:24px}
+.conversation-heading>.conversation-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:500;line-height:20px}
+button.conversation-heading{cursor:pointer}

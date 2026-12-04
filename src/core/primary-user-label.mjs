@@ -12,7 +12,7 @@ export function primaryUserSender(message, {conversation, character, isAdministr
   if (!message?.sender) return message?.sender;
   const {label: ignored, ...sender} = message.sender;
   const messageConversation = message.conversationId ?? message.conversation_id;
-  if (!conversation || messageConversation !== undefined && messageConversation !== conversation.id || !character || !conversation.participantIds?.includes(character.id) || sender.type !== 'human' || message.internal || message.source?.internal || message.kind === 'ttm' || message.source?.pluginId || ['plugin', 'ttm', 'system', 'internal'].includes(message.source?.type)) return sender;
+  if (!conversation || messageConversation !== undefined && messageConversation !== conversation.id || !character || !conversation.participantIds?.includes(character.id) || sender.type !== 'human' || message.internal || message.source?.internal || message.kind === 'ttm' || message.kind === 'event-message' || message.source?.pluginId || ['plugin', 'ttm', 'event-message', 'hook-message', 'system', 'internal'].includes(message.source?.type)) return sender;
   let primary = false;
   if (conversation.channel === 'desktop') primary = sender.id === 'local-owner' && sender.source === 'desktop';
   else if (typeof isAdministrator === 'function') {

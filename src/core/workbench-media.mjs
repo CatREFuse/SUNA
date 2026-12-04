@@ -1,3 +1,6 @@
+import {inspectStreamedImage} from './streamed-image-file.mjs';
+import {inspectJpegBytes,decodeJpegStrict} from './jpeg-validation.mjs';
+import {copyVerifiedAttachment,writeHashedStream} from './verified-attachment-copy.mjs';
 import { constants } from 'node:fs';
 import { open, mkdir, realpath, lstat, link, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -6,14 +9,14 @@ import { crc32 } from '../channels/archive.mjs';
 import { validateWorkbenchRelativePath } from './message-content.mjs';
 import { MAX_CAPTURE_BYTES, MAX_CAPTURE_SIDE, petIdentity } from '../runtime/pet-capture-contract.mjs';
 
-export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = Number.MAX_SAFE_INTEGER;
 const HASH_FILE = /^([a-f0-9]{64})\.(png|jpg|gif|webp)$/;
 function fail(code, message) { throw Object.assign(new Error(message), { code }); }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const within = (root, file) => { const relative = path.relative(root, file); return relative !== '' && !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative); };
 
 // Bounded container validation and MIME detection; filenames and caller MIME are not trusted.
-function imageInfo(data) {
+export function imageInfo(data) {
   let mime, extension, width, height;
   if (data.length >= 45 && data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
     let offset = 8, ihdr = false, idat = false, ended = false;
@@ -45,23 +48,13 @@ function imageInfo(data) {
     }
     if (!payload || offset !== data.length) fail('MEDIA_INVALID_IMAGE', 'WebP 图像数据缺失');
     mime = 'image/webp'; extension = 'webp';
-  } else if (data.length >= 12 && data[0] === 0xff && data[1] === 0xd8 && data.at(-2) === 0xff && data.at(-1) === 0xd9) {
-    let offset = 2;
-    while (offset + 4 <= data.length) {
-      if (data[offset++] !== 0xff) break;
-      while (data[offset] === 0xff) offset++;
-      const marker = data[offset++]; if (marker === 0xda || marker === 0xd9) break;
-      if (marker === 0x01 || marker >= 0xd0 && marker <= 0xd7) continue;
-      if (offset + 2 > data.length) break;
-      const length = data.readUInt16BE(offset); if (length < 2 || offset + length > data.length) break;
-      if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker) && length >= 8) { height = data.readUInt16BE(offset + 3); width = data.readUInt16BE(offset + 5); }
-      offset += length;
-    }
+  } else if (data.length >= 2 && data[0] === 0xff && data[1] === 0xd8) {
+    ({width,height} = inspectJpegBytes(data));
     mime = 'image/jpeg'; extension = 'jpg';
   }
   if (!mime || !width || !height) fail('MEDIA_INVALID_IMAGE', '只支持有效的 PNG、JPEG、GIF 或 WebP 图片');
-  // Original archives are not model inputs. Pixel/decode budgets apply only
-  // while preparing a model derivative, never as an upload dimension gate.
+  // This synchronous API checks framing, not entropy correctness. Async JPEG
+  // archive/read entry points additionally require bounded strict full decode.
   return { mime, extension, width, height };
 }
 
@@ -93,6 +86,8 @@ async function readImage(root, relative, maxBytes, { signal, rejectHardlinks = f
     signal?.throwIfAborted();
     if (length !== Number(before.size) || ['size', 'dev', 'ino', 'mtimeNs', 'ctimeNs', ...(rejectHardlinks ? ['nlink'] : [])].some(key => before[key] !== after[key]) || current.dev !== after.dev || current.ino !== after.ino || rejectHardlinks && current.nlink !== 1n) fail('MEDIA_FILE_CHANGED', '图片在读取期间发生变化，请重试');
     const bytes = buffer.subarray(0, length), info = imageInfo(bytes);
+    if (info.mime === 'image/jpeg') await decodeJpegStrict(bytes);
+    signal?.throwIfAborted();
     return { data: bytes, descriptor: { sha256: hash(bytes), bytes: length, ...info } };
   } catch (error) {
     buffer?.fill(0);
@@ -123,14 +118,44 @@ async function saveImage(root, image, maxBytes) {
 export function createWorkbenchMedia({ workspace, mediaDir, assetRoot, resolveAsset, urlPrefix = '/media-local/', maxBytes = MAX_IMAGE_BYTES } = {}) {
   if (!path.isAbsolute(workspace || '') || !path.isAbsolute(mediaDir || '')) throw new TypeError('workspace and mediaDir must be absolute');
   if (!/^\/[a-z0-9/-]+\/$/i.test(urlPrefix) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_IMAGE_BYTES) throw new TypeError('Invalid media storage options');
-  const sourceImage = async src => readImage(await rootDirectory(workspace, true), validateWorkbenchRelativePath(src), maxBytes);
+  const sourceImage = async (src,{signal}={}) => readImage(await rootDirectory(workspace, true), validateWorkbenchRelativePath(src), maxBytes,{signal,rejectHardlinks:true});
   const inspect = async src => { const { descriptor } = await sourceImage(src); const { extension: _extension, ...result } = descriptor; return result; };
   const persist = async src => { const result = await saveImage(await rootDirectory(mediaDir, true), await sourceImage(src), maxBytes); return { ...result, url: urlPrefix + result.relativePath }; };
+  async function persistCopiedImage(copy,expected,signal){
+    const root=await rootDirectory(mediaDir,true),tmp=path.join(root,'.pending-'+randomUUID());
+    try{
+      const proof=await copy(tmp);signal?.throwIfAborted();
+      expected ??= proof.sha256;
+      if(!/^[a-f0-9]{64}$/.test(expected)||proof.sha256!==expected||!proof.image)fail('MEDIA_STORE_CORRUPT','图片原件校验失败');
+      const {extension,...meta}=await inspectStreamedImage(tmp);
+      const relativePath=expected+'.'+extension,target=path.join(root,relativePath);
+      signal?.throwIfAborted();
+      try{await link(tmp,target);}catch(err){
+        if(err.code!=='EEXIST')throw err;
+        await copyVerifiedAttachment(target,{expected,signal});
+      }
+      return {...meta,sha256:expected,bytes:proof.size,relativePath,url:urlPrefix+relativePath};
+    }finally{await unlink(tmp).catch(error=>{if(error.code!=='ENOENT')throw error;});}
+  }
+  async function persistImageStream(stream,signal){
+    return persistCopiedImage(async destination=>({...await writeHashedStream(stream,destination,signal),image:true}),undefined,signal);
+  }
   async function persistBytes(data) {
     if (!Buffer.isBuffer(data) || !data.length || data.length > maxBytes) fail('MEDIA_FILE_TOO_LARGE', '图片文件为空或超过大小限制');
     const copy = Buffer.from(data), descriptor = { ...imageInfo(copy), sha256: hash(copy), bytes: copy.length };
+    if (descriptor.mime === 'image/jpeg') await decodeJpegStrict(copy);
     const result = await saveImage(await rootDirectory(mediaDir, true), { data: copy, descriptor }, maxBytes);
     return { ...result, url: urlPrefix + result.relativePath };
+  }
+  async function persistAvatarBytes(data) {
+    if (!Buffer.isBuffer(data) || !data.length || data.length > maxBytes) fail('MEDIA_FILE_TOO_LARGE', '头像文件为空或超过大小限制');
+    const work = await rootDirectory(workspace, true);
+    const copy = Buffer.from(data), info = imageInfo(copy);
+    if (info.mime === 'image/jpeg') await decodeJpegStrict(copy);
+    const saved = await saveImage(await rootDirectory(path.join(work, 'avatar'), true), {
+      data:copy, descriptor: { ...info, sha256: hash(copy), bytes: copy.length },
+    }, maxBytes);
+    return { ...saved, src: 'avatar/' + saved.relativePath };
   }
   async function persistSegments(segments) {
     if (!Array.isArray(segments) || segments.length > 32) fail('INVALID_MESSAGE_CONTENT', '消息片段无效');
@@ -173,7 +198,7 @@ export function createWorkbenchMedia({ workspace, mediaDir, assetRoot, resolveAs
       if (typeof assetFile !== 'string' || !within(assetDirectory, assetFile)) fail('MEDIA_PATH_INVALID', '角色形象资源超出允许目录');
       await targetPath(assetDirectory, path.relative(assetDirectory, assetFile)); check();
       const result = await capture({ characterId: characterOrPet.id, pet: structuredClone(pet), signal }); check();
-      if (!result || result.mime !== 'image/png' || result.source?.characterId !== characterOrPet.id || result.source?.assetIdentity !== petIdentity(pet) || result.source?.assetUrl !== pet.url || result.source?.assetType !== pet.type) fail('SELFIE_SOURCE_MISMATCH', '角色截图来源与当前形象不一致');
+      if (!result || result.mime !== 'image/png' || result.source?.scope==='scene' || result.source?.sceneId!==undefined || result.source?.characterId !== characterOrPet.id || result.source?.assetIdentity !== petIdentity(pet) || result.source?.assetUrl !== pet.url || result.source?.assetType !== pet.type) fail('SELFIE_SOURCE_MISMATCH', '角色截图来源与当前形象不一致');
       if (typeof result.data !== 'string' || result.data.length > Math.ceil(MAX_CAPTURE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(result.data)) fail('SELFIE_CAPTURE_INVALID', '角色截图数据无效');
       const data = Buffer.from(result.data, 'base64');
       if (data.length > Math.min(maxBytes, MAX_CAPTURE_BYTES) || data.toString('base64') !== result.data) fail('SELFIE_CAPTURE_INVALID', '角色截图数据过大或编码无效');
@@ -192,5 +217,5 @@ export function createWorkbenchMedia({ workspace, mediaDir, assetRoot, resolveAs
     const saved = await saveImage(await rootDirectory(selfieDir, true), image, maxBytes);
     return { ...saved, src: 'selfie/' + saved.relativePath, alt: `${characterOrPet?.name || '角色'}的当前形象` };
   }
-  return { inspect, persist, persistBytes, persistSegments, resolveStored, readStored, getSelfie };
+  return { inspect, persist, persistBytes, persistAvatarBytes, persistCopiedImage, persistImageStream, persistSegments, resolveStored, readStored, readWorkbench:sourceImage, getSelfie };
 }

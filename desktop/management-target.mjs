@@ -1,45 +1,6 @@
-import {roleSettingsDestination,legacyRoleSettingsDestination} from './role-settings-target.mjs';
+import {validNavigationId as validId} from '../src/shared/management-destination.mjs';
+export {managementDestination,settingsDestination} from '../src/shared/management-destination.mjs';
 
-const sections=['characters','channels','plugins','settings'];
-const validId=value=>typeof value==='string'&&value.trim()===value&&value.length>0&&value.length<=200&&!/[\x00-\x1f\x7f]/.test(value)&&!['__proto__','constructor','prototype'].includes(value);
-function record(input,fields,label){
- if(!input||typeof input!=='object'||Array.isArray(input))throw new Error(label);
- const proto=Object.getPrototypeOf(input),ctor=proto&&Object.getOwnPropertyDescriptor(proto,'constructor')?.value;
- const plain=proto===null||(Object.getPrototypeOf(proto)===null&&typeof ctor==='function'&&ctor.prototype===proto&&Function.prototype.toString.call(ctor)==='function Object() { [native code] }');
- if(!plain||Reflect.ownKeys(input).some(key=>typeof key!=='string'||!fields.includes(key)||!Object.hasOwn(Object.getOwnPropertyDescriptor(input,key),'value')))throw new Error(label);
- return input;
-}
-export function settingsDestination(input={}){
- record(input,['tab','characterId','scope','name','permissionTool','permissionAccountId','permissionConversationId'],'设置目标无效');
- const target={};
- if(input.tab!==undefined){if(!['appearance','model','model-scheduling','search','screen','permissions','runtime','background','group','prompts','developer'].includes(input.tab))throw new Error('设置页面无效');target.tab=input.tab;}
- if(input.characterId!==undefined){if(!validId(input.characterId))throw new Error('角色标识无效');target.characterId=input.characterId;target.tab??='prompts';}
- if(input.scope!==undefined){if(!['runtime','worker','tool'].includes(input.scope))throw new Error('提示词类型无效');target.scope=input.scope;}
- if(input.name!==undefined){if(!validId(input.name))throw new Error('提示词名称无效');target.name=input.name;}
- for(const field of ['permissionTool','permissionAccountId','permissionConversationId'])if(input[field]!==undefined){if(!validId(input[field]))throw new Error('权限目标无效');target[field]=input[field];if(target.tab!=='screen')target.tab='permissions';}
- return target;
-}
-export function managementDestination(input={section:'characters'}){
- record(input,['section','characterId','accountId','conversationId','settingsTarget','roleSettingsTarget'],'管理目标无效');
- if(!sections.includes(input.section))throw new Error('管理页面无效');
- const result={section:input.section};
- for(const field of ['characterId','accountId','conversationId'])if(input[field]!==undefined){if(!validId(input[field]))throw new Error('管理目标标识无效');result[field]=input[field];}
- if(input.settingsTarget!==undefined){
-  if(input.section!=='settings')throw new Error('设置目标不属于当前管理页');
-  const settings=settingsDestination(input.settingsTarget),role=legacyRoleSettingsDestination(settings);
-  if(role){for(const [key,expected] of [['characterId',role.characterId],['accountId',role.accountId],['conversationId',role.conversationId]])if(result[key]!==undefined&&result[key]!==expected)throw new Error('权限目标不一致');return managementDestination({section:'characters',characterId:role.characterId,roleSettingsTarget:role});}
-  if(result.characterId&&settings.characterId&&result.characterId!==settings.characterId)throw new Error('角色目标不一致');
-  result.settingsTarget=settings;
- }
- if(input.roleSettingsTarget!==undefined){
-  if(input.section!=='characters')throw new Error('角色权限目标不属于当前管理页');
-  const role=roleSettingsDestination(input.roleSettingsTarget);
-  if(result.characterId&&result.characterId!==role.characterId)throw new Error('角色目标不一致');
-  result.characterId=role.characterId;result.roleSettingsTarget=role;
- }
- if(result.section==='channels'&&result.conversationId&&!result.accountId)throw new Error('频道会话需要明确账号');
- return result;
-}
 export function managementUrl(base){const url=new URL(base);url.search='';url.hash='';url.searchParams.set('window','management');return url.href;}
 export function conversationDestination(value){if(!validId(value))throw new Error('会话标识无效');return value;}
 export function validateManagementOwnership(target,snapshot={characters:[],conversations:[]},connections=[]){

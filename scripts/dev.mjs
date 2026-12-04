@@ -3,9 +3,14 @@ import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildNativeWindowControls} from './build-native-window-controls.mjs';
+import {buildLocalAsr} from './build-local-asr.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(import.meta.url),electron=require('electron');
-if(process.platform==='darwin')await buildNativeWindowControls({arch:process.arch});
+if(process.platform==='darwin'){
+  await buildNativeWindowControls({arch:process.arch});
+  const localAsr=await buildLocalAsr();
+  if(localAsr.skipped)console.warn('Local ASR unavailable: '+localAsr.reason);
+}
 const children=[];let closing=false;
 const launch=(cmd,args,env={})=>{const child=spawn(cmd,args,{cwd:root,env:{...process.env,...env},stdio:'inherit'});children.push(child);child.once('error',error=>{console.error(error.message);stop(1);});return child;};
 function stop(code=0){if(closing)return;closing=true;for(const child of children)if(child.exitCode===null)child.kill('SIGTERM');setTimeout(()=>{for(const child of children)if(child.exitCode===null)child.kill('SIGKILL');process.exit(code);},15000).unref();}

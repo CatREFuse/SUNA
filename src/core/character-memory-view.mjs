@@ -1,3 +1,4 @@
+import {workMemoryFields} from './work-memory-entry.mjs';
 const fail = message => { throw Object.assign(new Error(message), { code: 'INVALID_ARGUMENT' }); };
 const text = value => typeof value === 'string' ? value : '';
 const copy = value => structuredClone(value);
@@ -23,7 +24,7 @@ const matches = (query, values) => query === undefined || values.some(value => t
  * Omitted query browses all; a supplied empty query is rejected, never broadened.
  * Optional relations(characterId) supplies {memory_id,related_id,desc} edges.
  */
-export function createCharacterMemoryView({ character, list, memoryStore, relations }) {
+export function createCharacterMemoryView({ character, list, dreamTasks, memoryStore, relations }) {
   if (typeof character !== 'function' || typeof list !== 'function' || typeof memoryStore?.list !== 'function') throw new TypeError('角色记忆浏览缺少数据源');
 
   function get(input = {}) {
@@ -35,7 +36,7 @@ export function createCharacterMemoryView({ character, list, memoryStore, relati
     if (source === 'working') {
       items = list('memory').filter(item => item.characterId === characterId).map(item => ({
         id: item.id, characterId, time: text(item.time ?? item.createdAt), createdAt: text(item.createdAt ?? item.time),
-        desc: text(item.desc ?? item.text ?? item.content), source: text(item.source), fiction: item.fiction === true,
+        desc: text(item.desc ?? item.text ?? item.content), ...workMemoryFields(item), ...(item.dreamId?{dreamId:item.dreamId}:{}), source: text(item.source), fiction: item.fiction === true,
         ...(Number.isFinite(item.impression_score) ? { impression_score: item.impression_score } : {}),
         sourceConversationId: text(item.sourceConversationId),
         sourceMessageIds: Array.isArray(item.sourceMessageIds) ? item.sourceMessageIds.filter(id => typeof id === 'string') : [],
@@ -51,14 +52,14 @@ export function createCharacterMemoryView({ character, list, memoryStore, relati
         ...(typeof relations === 'function' ? { related: edges.flatMap(edge => edge.memory_id === item.id ? [{ id: edge.related_id, relation: text(edge.desc) }] : edge.related_id === item.id ? [{ id: edge.memory_id, relation: text(edge.desc) }] : []) } : {}),
       }));
     }
-    const filtered = recent(items.filter(item => matches(query, [item.desc, item.source, ...(item.evidence ?? []).map(entry => entry.quote)])));
+    const filtered = recent(items.filter(item => matches(query, [item.desc, item.who, item.where, item.feel, item.source, ...(item.evidence ?? []).map(entry => entry.quote)])));
     return copy({ characterId, source, workSummary: source === 'working' ? text(person.workSummary) : '', relationsAvailable: source === 'long' && typeof relations === 'function', ...page(filtered, options) });
   }
 
   function dreams(input = {}) {
     const options = parameters(input), { characterId, query } = options;
     character(characterId);
-    const rawTasks = list('worker-task').filter(task => task.args?.characterId === characterId && ['dream', 'dream_cycle'].includes(task.type));
+    const rawTasks = dreamTasks ? dreamTasks(characterId) : list('worker-task').filter(task => task.args?.characterId === characterId && ['dream', 'dream_cycle'].includes(task.type));
     const tasks = recent(rawTasks.map(task => ({
       id: task.id, type: task.type, characterId, status: safeStatus(task.status),
       createdAt: text(task.createdAt), startedAt: text(task.startedAt), finishedAt: text(task.finishedAt),

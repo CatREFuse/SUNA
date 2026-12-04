@@ -4,11 +4,12 @@ import {projectA2aMarker,boundedA2aFacts} from './local-role-xml.mjs';
 const absent=new Set(['CONVERSATION_NOT_FOUND','CONVERSATION_INACTIVE','TARGET_DENIED','A2A_ANCHOR_NOT_FOUND']);
 /** Host-owned projections only. These records never dispatch another role run. */
 export function createLocalRoleRecords({read,put,write,findMessage,mainConversation,validateConversation,clock=()=>new Date().toISOString()}){
+  const recipientAnchor=(chainId,characterId)=>'a2a_recipient_'+createHash('sha256').update(JSON.stringify([chainId,characterId])).digest('hex');
   function mirror(record){
     const chain=read('local-role-chain',record.source.chainId);
     if(!chain)return;
     for(const characterId of new Set(record.source.events.map(event=>event.targetId))){
-      const anchorId='a2a_recipient_'+createHash('sha256').update(JSON.stringify([chain.id,characterId])).digest('hex');
+      const anchorId=recipientAnchor(chain.id,characterId);
       const existing=read('local-role-record',anchorId);
       const conv=existing?{id:existing.conversationId}:mainConversation(characterId);
       if(!conv||conv.id===chain.originConversationId)continue;
@@ -89,7 +90,12 @@ export function createLocalRoleRecords({read,put,write,findMessage,mainConversat
       put('local-role-fact-consumption',key,{...current,characterId,chainId,[consumer]:{taskId,at:clock(),...(date?{date}:{})}});
     }
   }
-  return {project,trusted,contextMessages,workerFacts,consumeFacts};
+  function reactionMarker(chain){
+    const marker=findMessage(recipientAnchor(chain.id,chain.rootTargetId));
+    const origin=findMessage(chain.anchorId);
+    return origin&&trusted(origin)&&marker&&trusted(marker)&&marker.source.status==='ended'&&marker.source.closedCount===1?marker:null;
+  }
+  return {project,trusted,contextMessages,workerFacts,consumeFacts,reactionMarker};
 }
 
 /** Add Host-verified facts independently of the ordinary human/assistant turn sampler. */

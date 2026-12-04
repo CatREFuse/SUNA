@@ -86,10 +86,10 @@ export function createModelProviders(ctx,{piDist,adapterPath,model,models:enable
    };
   }
   const piProvider={...original,id:route,name:'Client OpenAI',getModels:()=>models,getAllModels:()=>models,stream:(...args)=>nativeStream('stream',...args),streamSimple:(...args)=>nativeStream('streamSimple',...args)};
-  const profile={provider:route,displayName:'Client OpenAI',piProvider,modelErrors:new Map(),configuredMaxTokens:new Map(),streamIdleTimeoutMs:300000,maxRequestImageBytes:8*1024*1024,requestImagePixelBudget:4096*4096,requestImageMaxBytes:8*1024*1024,retryPolicy:createClientRetryPolicy()};
+  const profile={provider:route,displayName:'Client OpenAI',piProvider,modelErrors:new Map(),configuredMaxTokens:new Map(),streamIdleTimeoutMs:300000,requestImagePixelBudget:4096*4096,requestImageMaxBytes:8*1024*1024,retryPolicy:createClientRetryPolicy()};
   const profiles=new Map([[route,profile]]);
   const store={read:async()=> (await credentials.readRecord())?.payload,list:async()=> (await credentials.readRecord())?[{providerId:route,type:'oauth'}]:[],modify:async(_id,fn,options)=>(await credentials.modifyRecord('',async current=>{const next=await fn(current?.payload);return next===undefined?current:{kind:'grant',payload:next};},options))?.payload,delete:(_id,options)=>credentials.deleteRecord(options)};
-  const options={profiles:()=>profiles,resolveApiKey:async()=>undefined,auth:{credentials:store,authContext:{env:async()=>undefined,fileExists:async()=>false}}};
+  const options={resolveAttachments:()=>ctx.get('attachments'),profiles:()=>profiles,resolveApiKey:async()=>undefined,auth:{credentials:store,authContext:{env:async()=>undefined,fileExists:async()=>false}}};
   class NativeBoundAdapter extends PiAiAdapter{
    async prepareCall(provider,model,signal){const prepared=await super.prepareCall(provider,model,signal);return {model:prepared.model,stream:request=>this.stream(request)};}
    stream(request){const boundFetch=imageAdapter?.fetchFor(request);if(!boundFetch)return super.stream(request);const boundProvider={...piProvider,stream:(...args)=>nativeStream('stream',...args,boundFetch),streamSimple:(...args)=>nativeStream('streamSimple',...args,boundFetch)};return new PiAiAdapter({...options,profiles:()=>new Map([[route,{...profile,piProvider:boundProvider}]])}).stream(request);}

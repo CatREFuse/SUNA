@@ -1,6 +1,20 @@
 // Public selfie failure receipts contain only static text. This module neither
 // retries nor resolves files, credentials, characters or external resources.
+const avatarFailures=[
+ ['SELFIE_AVATAR_UNAVAILABLE','当前角色的桌宠截图不可用。','check-pet-avatar','可检查当前装扮或明确改用自拍图库。'],
+ ['SELFIE_UNAVAILABLE','当前角色没有可供截图的本地桌宠，或桌宠渲染服务未连接。','check-pet-avatar','请检查桌宠渲染服务和当前装扮。'],
+ ['SELFIE_BUSY','桌宠渲染服务繁忙。','retry-pet-avatar','待桌宠渲染服务空闲后重新发起。'],
+ ['SELFIE_ASSET_CHANGED','角色头像或桌宠装扮已更换。','refresh-pet-avatar','请确认当前装扮后重新发起。'],
+ ['SELFIE_SOURCE_MISMATCH','截图与当前角色或桌宠装扮不匹配。','check-pet-avatar','请核对当前角色的装扮和渲染窗口。'],
+ ['SELFIE_CAPTURE_TIMEOUT','桌宠形象渲染超时。','check-pet-avatar','请检查当前装扮能否正常渲染后重新发起。'],
+ ['SELFIE_CAPTURE_FAILED','桌宠画布截图失败。','check-pet-avatar','请检查当前装扮能否正常渲染。'],
+ ['SELFIE_CAPTURE_INVALID','桌宠画布返回了无效的图片。','check-pet-avatar','请检查当前装扮的渲染状态。'],
+ ['SELFIE_CAPTURE_EMPTY','桌宠画布中没有可见像素。','check-pet-avatar','请检查当前装扮是否能显示。'],
+];
+const avatarCodes=new Set(avatarFailures.map(([code])=>code));
+export const avatarCaptureCode=code=>avatarCodes.has(code)?code:'SELFIE_AVATAR_UNAVAILABLE';
 const failures=new Map([
+ ...avatarFailures,
  ['SELFIE_REFERENCES_MISSING','当前角色的自拍图库为空。','add-selfie-reference','请告知用户先为当前角色添加自拍参考图；添加完成后由用户重新发起自拍。'],
  ['SELFIE_CATALOG_UNAVAILABLE','当前角色的自拍图库记录无法读取。','repair-selfie-library','请告知用户检查并修复当前角色的自拍图库记录，再重新发起自拍。'],
  ['SELFIE_REFERENCE_UNAVAILABLE','当前角色所选自拍参考图已损坏、发生变化或无法安全读取。','replace-selfie-reference','请告知用户检查当前角色图库，重新上传该参考图；不要擅自跳过身份图、借用其他角色图片或重复读取同一失效文件。'],
@@ -28,6 +42,7 @@ const failures=new Map([
  ['IMAGE_REFERENCE_PREPARATION_UNAVAILABLE','本机参考图处理组件不可用。','check-reference-preparation','请告知用户检查本机图像处理组件是否完整；不要改用其他角色图片或跳过身份参考。'],
  ['IMAGE_REFERENCE_PREPARATION_FAILED','参考图无法安全解码或缩小到生图支持的范围。','replace-input-reference','请告知用户原件已保留；重新提供有效图片，或将图片等比缩小至最长边3840像素、总像素8294400以内再试。'],
  ['IMAGE_REFERENCE_UNAVAILABLE','本次自拍附带的输入参考图无法读取或已丢失。','replace-input-reference','请告知用户重新提供本次附带的输入参考图，再发起自拍；不要擅自改用其他图片。'],
+ ['MESSAGE_IMAGE_REFERENCE_INVALID','该图片引用不可用。','reselect-chat-image','请使用消息中的归档图片链接，可用 query_channel 查询旧消息；若原图未归档，请用户重新发送。'],
  ['IMAGE_REFERENCE_INVALID','本次自拍的输入参考图格式或尺寸无效。','replace-input-reference','请告知用户提供符合要求的图片后重新发起自拍。'],
  ['IMAGE_REFERENCE_LIMIT','本次自拍的输入参考图数量超过限制。','reduce-input-references','请告知用户减少附带的输入参考图后重新发起自拍。'],
  ['IMAGE_PROVIDER_CHANGED','自拍生成服务配置已变更。','confirm-image-configuration','请告知用户确认当前生图配置后重新发起自拍。'],
@@ -37,6 +52,7 @@ const failures=new Map([
 /** stage is a trusted service phase, never an exception-provided path. Unknown
  * failures remain with the caller's existing safe exception handling. */
 export function safeSelfieFailure(code,{stage}={}){
+ if(stage==='avatar-reference'&&['MEDIA_PATH_INVALID','MEDIA_STORE_CORRUPT','MEDIA_FILE_CHANGED','MEDIA_INVALID_IMAGE','MEDIA_NOT_FOUND','ENOENT'].includes(code))code='SELFIE_AVATAR_UNAVAILABLE';
  if(stage==='catalog'&&['SELFIE_PATH_INVALID','SELFIE_CATALOG_INVALID','SELFIE_NOTE_INVALID'].includes(code))code='SELFIE_CATALOG_UNAVAILABLE';
  if(['MEDIA_PATH_INVALID','MEDIA_STORE_CORRUPT','MEDIA_FILE_CHANGED','MEDIA_INVALID_IMAGE'].includes(code)){if(stage==='identity-reference')code='SELFIE_REFERENCE_UNAVAILABLE';else if(stage==='chat-reference')code='IMAGE_REFERENCE_UNAVAILABLE';else return undefined;}
  if(code==='ENOENT'||code==='MEDIA_NOT_FOUND'){

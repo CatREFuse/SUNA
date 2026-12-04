@@ -1,7 +1,16 @@
-import { channelMention } from './channel-mentions.mjs';
+import { channelMention, mentionContextText } from './channel-mentions.mjs';
+import { voiceContextText, voiceResult } from './voice-message.mjs';
 const imageUrl=/^\/media-local\/[a-f0-9]{64}\.(?:png|jpg|gif|webp)$/;
 const videoUrl=/^\/media-local\/[a-f0-9]{64}\.(?:mp4|webm|mov)$/;
 const invalid=()=>{throw Object.assign(new Error('渠道消息媒体格式无效'),{code:'INVALID_CHANNEL_BLOCKS'});};
+export function channelBlocksText(blocks) {
+ return blocks.map(block=>{
+  if(block.type==='text'||block.type==='unavailable')return block.text;
+  if(block.type==='mention')return mentionContextText(block);
+  if(block.type==='audio')return '\n'+voiceContextText(block)+'\n';
+  return block.type==='image'?'[图片]':'[视频]';
+ }).join('');
+}
 /** Only local, content-addressed display data crosses the persisted message boundary. */
 export function channelMessageBlocks(value){
  if(!Array.isArray(value)||value.length>128)invalid();
@@ -19,6 +28,10 @@ export function channelMessageBlocks(value){
   if(block.type==='unavailable'){
    if(!['图片无法加载','视频无法加载'].includes(block.text)||block.mediaType!==undefined&&!['image','video'].includes(block.mediaType))invalid();
    return {type:'unavailable',text:block.text,...(block.mediaType?{mediaType:block.mediaType}:{})};
+  }
+  if(block.type==='audio'){
+   const voice=voiceResult({status:block.transcriptionStatus,text:block.transcript,language:block.language});
+   return {type:'audio',...voice};
   }
   if(!['image','video'].includes(block.type)||typeof block.url!=='string'||!(block.type==='image'?imageUrl:videoUrl).test(block.url))invalid();
   if(block.alt!==undefined&&(typeof block.alt!=='string'||block.alt.length>2000))invalid();

@@ -3,9 +3,9 @@ import {constants} from 'node:fs';
 import path from 'node:path';
 import {createCodexCliImageRunner} from './codex-cli-image-runner.mjs';
 const failure=code=>Object.assign(new Error(code),{code});
-export async function findCodexImageExecutable({explicit,environment=process.env}={}){
+export async function findCodexImageExecutable({explicit,environment=process.env,preserveCommandPath=false}={}){
  const candidates=explicit?[explicit]:[...String(environment.PATH??'').split(path.delimiter).filter(Boolean).map(directory=>path.join(directory,'codex')),'/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex','/opt/homebrew/bin/codex','/usr/local/bin/codex'];
- for(const filename of candidates){if(typeof filename!=='string'||!path.isAbsolute(filename))continue;try{const real=await fs.realpath(filename),stat=await fs.stat(real);if(!stat.isFile())continue;await fs.access(real,constants.X_OK);return real;}catch{}}
+ for(const filename of candidates){if(typeof filename!=='string'||!path.isAbsolute(filename))continue;try{const real=await fs.realpath(filename),stat=await fs.stat(real);if(!stat.isFile())continue;await fs.access(real,constants.X_OK);return preserveCommandPath?filename:real;}catch{}}
  throw failure('IMAGE_CLI_UNAVAILABLE');
 }
 /** Client owns the command and model selection. No Client OAuth or API key is

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {ref,computed,watch,onBeforeUnmount} from 'vue'
+import {isWindowHidden} from '../app-refresh.mjs'
+import {inject,ref,computed,watch,onBeforeUnmount} from 'vue'
 import type {Snapshot,ClientPlugin,PluginConfigField,PluginConfigValue} from '../types'
 import {request,upload} from '../api'
 import Icon from '../components/Icon.vue'
@@ -9,6 +10,7 @@ import ResizableSidebar from '../components/ResizableSidebar.vue'
 import Modal from '../components/Modal.vue'
 import PluginFrame from '../components/PluginFrame.vue'
 
+const designPreview=inject('suna-design-preview',false)
 const props=defineProps<{state:Snapshot;active:boolean;targetPluginId?:string;targetRequest?:number;refreshKey?:number}>(),emit=defineEmits<{refresh:[];error:[unknown];notice:[string];manageChannels:[]}>()
 const plugins=ref<ClientPlugin[]>([]),loaded=ref(false),loading=ref(false),loadError=ref(''),importBusy=ref(false),importError=ref(''),file=ref<HTMLInputElement>(),opened=ref('')
 const drafts=ref<Record<string,Record<string,PluginConfigValue>>>({}),busy=ref<Record<string,string>>({}),errors=ref<Record<string,string>>({})
@@ -39,10 +41,10 @@ async function load(){
   const current=++sequence;loading.value=true
   try{const previousSelection=opened.value;const result=await request<{plugins:ClientPlugin[]}>('/plugins');if(disposed||current!==sequence)return false;if(!Array.isArray(result.plugins))throw new Error('插件列表格式无效');plugins.value=result.plugins;if(!plugins.value.some(plugin=>plugin.id===opened.value)&&plugins.value.length){selectPlugin(plugins.value[0]);mobileDetail.value=false}loaded.value=true;loadError.value='';const currentPlugin=selected.value;if(currentPlugin?.id===previousSelection&&currentPlugin?.kind==='channel'&&!currentPlugin.ui)void loadAccounts(currentPlugin);return true}
   catch(error){if(!disposed&&current===sequence)loadError.value=message(error);return false}
-  finally{if(current===sequence){loading.value=false;const queued=refreshQueued;refreshQueued=false;if(queued&&!disposed&&props.active)void load()}}
+  finally{if(current===sequence){loading.value=false;const queued=refreshQueued;refreshQueued=false;if(queued&&!disposed&&props.active&&!isWindowHidden())void load()}}
 }
 function refreshPlugins(){if(loading.value){refreshQueued=true;return}void load()}
-watch(()=>props.active,active=>{clearInterval(poll);if(active){void load();poll=setInterval(()=>{if(!loading.value)void load()},5000)}},{immediate:true})
+watch(()=>props.active,active=>{clearInterval(poll);if(active){void load();if(!designPreview)poll=setInterval(()=>{if(!isWindowHidden()&&!loading.value)void load()},5000)}},{immediate:true})
 watch(()=>props.refreshKey,()=>{if(props.active)refreshPlugins()})
 onBeforeUnmount(()=>{disposed=true;sequence++;clearInterval(poll)})
 function initialConfig(plugin:ClientPlugin){return Object.fromEntries(Object.entries(plugin.configSchema??{}).map(([key,schema])=>[key,schema.type==='secret'?'':plugin.config?.[key]??schema.default??(schema.type==='boolean'?false:'')]))}
@@ -87,10 +89,16 @@ async function saveConfig(plugin:ClientPlugin){
   }catch(error){if(!disposed)errors.value[plugin.id]=message(error,secrets);return false}
   finally{delete busy.value[plugin.id]}
 }
+async function openScene(id:string){
+  try{
+    if(window.sandbook?.openPluginScene)await window.sandbook.openPluginScene(id)
+    else{const url=new URL(location.href);url.search='';url.searchParams.set('window','plugin-scene');url.searchParams.set('plugin',id);window.open(url.href,'suna-scene-'+id,'noopener')}
+  }catch(error){errors.value[id]=message(error)}
+}
 async function command(plugin:ClientPlugin,action:'start'|'stop'){
   if(busy.value[plugin.id]||plugin.kind!=='ttuf'||(action==='start'?!canStart(plugin):plugin.status!=='running'))return false
   busy.value[plugin.id]=action;errors.value[plugin.id]=''
-  try{await request(`/plugins/${encodeURIComponent(plugin.id)}/${action}`,{});if(disposed)return false;await load();emit('refresh');return true}
+  try{await request(`/plugins/${encodeURIComponent(plugin.id)}/${action}`,{});if(disposed)return false;await load();emit('refresh');if(action==='start'&&plugin.sceneWindow&&window.sandbook?.openPluginScene)await openScene(plugin.id);return true}
   catch(error){if(!disposed)errors.value[plugin.id]=message(error);return false}
   finally{delete busy.value[plugin.id]}
 }
@@ -103,14 +111,14 @@ async function install(event:Event){
 }
 </script>
 <template>
-<section class="plugins-page page-view business-page" :class="{'show-detail':mobileDetail}">
+<section class="plugins-page page-view grok-business" :class="{'show-detail':mobileDetail}">
  <ResizableSidebar name="插件列表" storage-key="plugins" :width="238" :min="180" :max="380"><aside class="plugin-list" aria-label="插件列表">
   <div class="plugin-search-row"><label class="plugin-search"><Icon name="search" :size="16"/><input v-model="query" aria-label="搜索插件" placeholder="搜索插件"/></label><button class="icon-button" aria-label="导入插件" data-tooltip="导入插件" :disabled="importBusy" @click="file?.click()"><Icon name="plus" :size="18"/></button><button class="icon-button" aria-label="刷新插件" data-tooltip="刷新" :disabled="loading" @click="load"><Icon name="refresh" :size="16"/></button><input ref="file" hidden type="file" accept=".zip" @change="install"/></div>
   <p v-if="loadError||importError" class="inline-error" role="alert">{{loadError||importError}}</p>
   <div class="plugin-list-items"><button v-for="plugin in filtered" :key="plugin.id" class="plugin-cell" :class="{selected:opened===plugin.id}" :aria-current="opened===plugin.id?'true':undefined" @click="selectPlugin(plugin)"><span class="plugin-symbol"><img v-if="platformLogo(plugin.id)" class="plugin-logo" :src="platformLogo(plugin.id)" alt="" width="28" height="28"/><Icon v-else class="plugin-fallback-icon" name="plugin" :size="24"/><span class="plugin-type-badge" role="img" :aria-label="plugin.kind==='client'?'管理插件':plugin.kind==='channel'?'Channel 插件':'TTUF 插件'"><Icon :name="plugin.kind==='client'?'settings':plugin.kind==='channel'?'plug':'code'" :size="11"/></span></span><span class="plugin-cell-copy"><span>{{plugin.name}}</span><small>{{statusLabels[plugin.status]??plugin.status}}</small></span></button><p v-if="!filtered.length" class="plugin-empty">{{isEmpty?'未安装插件':loaded?'没有匹配的插件':'正在读取插件…'}}</p></div>
  </aside></ResizableSidebar>
  <section v-if="selected" :key="selected.id" class="plugin-detail" aria-label="插件详情">
-  <header class="plugin-detail-heading"><button class="icon-button mobile-back" aria-label="返回插件列表" @click="mobileDetail=false"><Icon name="back" :size="18"/></button><div><h1>{{selected.name}}</h1><span class="plugin-meta">{{selected.version}} · {{selected.kind==='client'?'管理插件':selected.kind==='channel'?'渠道插件':'脚本插件'}} · {{statusLabels[selected.status]}}</span></div><div class="button-row"><button v-if="selected.kind==='channel'&&selected.id!=='suna-napcat'" class="button" :disabled="editing" @click="configureChannel()"><Icon name="plus" :size="16"/>添加账号</button><button v-if="selected.ui&&selected.kind==='ttuf'" class="button" @click="editing=!editing"><Icon :name="editing?'back':'settings'" :size="16"/>{{editing?'返回详情':'配置'}}</button><button v-if="selected.kind==='ttuf'" class="button" :disabled="Boolean(busy[selected.id])||(!canStart(selected)&&selected.status!=='running')" @click="command(selected,selected.status==='running'?'stop':'start')"><Icon :name="selected.status==='running'?'stop':'play'" :size="15"/>{{selected.status==='running'?'停止':'启动'}}</button></div></header>
+  <header class="plugin-detail-heading"><button class="icon-button mobile-back" aria-label="返回插件列表" @click="mobileDetail=false"><Icon name="back" :size="18"/></button><div><h1>{{selected.name}}</h1><span class="plugin-meta">{{selected.version}} · {{selected.kind==='client'?'管理插件':selected.kind==='channel'?'渠道插件':'脚本插件'}} · {{statusLabels[selected.status]}}</span></div><div class="button-row"><button v-if="selected.kind==='channel'&&selected.id!=='suna-napcat'" class="button" :disabled="editing" @click="configureChannel()"><Icon name="plus" :size="16"/>添加账号</button><button v-if="selected.status==='running'&&selected.sceneWindow" type="button" class="button" @click="openScene(selected.id)">打开场景</button><button v-if="selected.ui&&selected.kind==='ttuf'" class="button" @click="editing=!editing"><Icon :name="editing?'back':'settings'" :size="16"/>{{editing?'返回详情':'配置'}}</button><button v-if="selected.kind==='ttuf'" class="button" :disabled="Boolean(busy[selected.id])||(!canStart(selected)&&selected.status!=='running')" @click="command(selected,selected.status==='running'?'stop':'start')"><Icon :name="selected.status==='running'?'stop':'play'" :size="15"/>{{selected.status==='running'?'停止':'启动'}}</button></div></header>
   <div v-if="pendingManagerTarget" class="manager-leave-guard" role="group" aria-label="未保存修改"><p>有未保存的修改</p><div class="button-row"><button class="button" @click="pendingManagerTarget=undefined">继续编辑</button><button class="button" @click="discardManagerAndLeave">放弃修改并离开</button></div></div>
   <p v-if="selected.error||errors[selected.id]||channelError" class="detail-error inline-error" role="alert">{{selected.error?message(selected.error):errors[selected.id]||channelError}}</p>
   <div v-if="editing&&selected.kind==='channel'" class="plugin-detail-scroll"><form class="plugin-config" @submit.prevent="saveChannel"><div class="form-heading"><h2>{{accountId?'编辑账号':'添加账号'}}</h2><button type="button" class="button" :disabled="channelBusy" @click="editing=false;channelDraft={}">取消</button><button class="button primary" :disabled="channelBusy||!characterId"><Icon name="save" :size="16"/>{{channelBusy?'保存中…':'保存配置'}}</button></div><label class="field character-field">绑定角色<CustomSelect v-model="characterId" aria-label="绑定角色" :options="state.characters.map(person=>({value:person.id,label:person.name}))" :disabled="channelBusy"/></label><section class="channel-administrator" aria-label="频道管理员"><div class="administrator-fields"><label class="field">管理员 UID<input v-model="administratorUid" type="text" maxlength="128" autocomplete="off" placeholder="未设置" :disabled="channelBusy||!administratorSupported||!accountId||characterId!==boundCharacterId||!nativeAdministrator"/></label><button type="button" class="button" :disabled="!canSaveAdministrator" @click="saveAdministrator"><Icon name="save" :size="16"/>保存管理员</button></div><p class="administrator-hint" role="status">{{administratorHint}}</p><p v-if="administratorError" class="inline-error" role="alert">{{administratorError}}</p></section><PluginConfigFields v-model="channelDraft" :schema="channelSchema" :state="state" :has-secrets="channelSecrets"/></form></div>
@@ -124,7 +132,7 @@ async function install(event:Event){
 <Modal :open="qrOpen" title="账号登录" @close="qrOpen=false"><div class="qr-content"><img v-if="qrImage" :src="qrImage" alt="账号登录二维码" width="240" height="240"/><p>{{({wait:'等待扫码',scaned:'已扫码，等待确认',confirmed:'已确认登录',connected:'已连接',expired:'二维码已过期'} as Record<string,string>)[qrStatus]??qrStatus}}</p><div class="button-row"><button class="button" :disabled="channelBusy" @click="showQr(qrAccount)"><Icon name="refresh" :size="16"/>刷新二维码</button><button class="button" :disabled="channelBusy" @click="showQr(qrAccount,false)"><Icon name="shield" :size="16"/>检查登录</button></div></div></Modal>
 </section>
 </template>
-<style src="../business-components.css"></style>
+<style src="../grok-business.css"></style>
 
 <style scoped>
 .manager-leave-guard{padding:12px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.manager-leave-guard p{margin:0;font-size:14px;line-height:20px}

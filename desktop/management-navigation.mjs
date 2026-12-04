@@ -2,7 +2,7 @@ import {managementDestination,settingsDestination,managementUrl,conversationDest
 import {roleSettingsDestination} from './role-settings-target.mjs';
 
 /** Same-process navigation only: no backend writes and no renderer config/drafts. */
-export function createManagementNavigation({createManagementWindow,rendererUrl,showMain,getMainWindow,readSnapshot,readChannels,isQuitting=()=>false,onError=()=>{},onNavigation=()=>{}}){
+export function createManagementNavigation({createManagementWindow,rendererUrl,showMain,showWindow=window=>window.show(),getMainWindow,readSnapshot,readChannels,isQuitting=()=>false,onError=()=>{},onNavigation=()=>{}}){
  let managementWindow,sequence=0,managementRevision=0,conversationRevision=0;
  const records=new WeakMap();
  function observe(window,channel,target,phase){try{onNavigation({kind:channel==='sandbook:management-target'?'management':'conversation',phase,windowId:window.id??null,webContentsId:window.webContents.id,requestId:target.requestId,...(target.section?{section:target.section}:{}),...(target.settingsTarget?.tab?{settingsTab:target.settingsTarget.tab}:{}),rolePermissions:!!target.roleSettingsTarget,hasCharacterTarget:!!(target.characterId||target.settingsTarget?.characterId),hasAccountTarget:!!target.accountId,hasConversationTarget:!!target.conversationId});}catch{/* Observation never controls navigation. */}}
@@ -21,7 +21,7 @@ export function createManagementNavigation({createManagementWindow,rendererUrl,s
  function failedFirstLoad(window){const record=records.get(window);if(!record||record.hasLoaded||window.isDestroyed())return;record.pending=null;if(managementWindow===window)managementWindow=undefined;window.destroy();onError(new Error('管理窗口加载失败，请重新打开管理入口。'));}
  function flush(window,channel){const record=records.get(window);if(isQuitting()||window.isDestroyed()||!record?.ready||window.webContents.isLoadingMainFrame()||!record.pending)return;const target=record.pending;record.pending=null;window.webContents.send(channel,target);observe(window,channel,target,'delivered');}
  function deliver(window,channel,target){const record=records.get(window)??attach(window,channel);record.pending=target;observe(window,channel,target,'queued');flush(window,channel);}
- function focus(window){if(window.isMinimized())window.restore();window.show();window.focus();}
+ function focus(window){if(window.isMinimized())window.restore();showWindow(window);window.focus();}
  async function openManagement(input){
   if(isQuitting())return;
   const target=managementDestination(input),revision=++managementRevision,requestId=++sequence;

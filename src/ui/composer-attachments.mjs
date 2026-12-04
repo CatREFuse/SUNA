@@ -1,4 +1,4 @@
-/** Display-only attachment helpers; upload and draft ownership stay in the caller. */
+/** Composer attachment helpers. Upload and draft ownership stay in the caller. */
 export function attachmentSize(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -23,4 +23,19 @@ export function composerMenuIndex(current, key, enabled) {
   if (key === 'End') return enabled.at(-1);
   const index = enabled.indexOf(current), step = key === 'ArrowUp' ? -1 : 1;
   return enabled[(index + step + enabled.length) % enabled.length];
+}
+
+export function hasTransferFiles(transfer) {
+  return !!transfer && (Array.from(transfer.types ?? []).includes('Files') ||
+    Array.from(transfer.items ?? []).some(item => item.kind === 'file') ||
+    (transfer.files?.length ?? 0) > 0);
+}
+
+export function transferredFiles(transfer) {
+  const files = Array.from(transfer?.files ?? []);
+  const items = Array.from(transfer?.items ?? []).flatMap(item => {
+    const file = item.kind === 'file' ? item.getAsFile() : null;
+    return file ? [file] : [];
+  });
+  return items.length > files.length ? items : files;
 }

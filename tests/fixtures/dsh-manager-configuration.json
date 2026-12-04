@@ -1,0 +1,23 @@
+{
+  "note":"Protocol fixtures only, not read from a real plugin or account. Every object child uses a full path; '*' occurs only in an array item schema and must become a concrete index in changes.",
+  "configuration":{
+    "targetId":"fixture-target","generation":"fixture-generation","revision":"fixture-revision","entryId":"fixture-plugin","readOnly":false,
+    "fields":[
+      {"path":["connection"],"label":"连接","type":"object","fields":[
+        {"path":["connection","host"],"label":"地址","type":"text","required":true},
+        {"path":["connection","token"],"label":"令牌","type":"secret"}
+      ]},
+      {"path":["accounts"],"label":"账号","type":"array","structureReadOnly":true,"item":{
+        "path":["accounts","*"],"label":"账号","type":"object","fields":[
+          {"path":["accounts","*","name"],"label":"名称","type":"text"},
+          {"path":["accounts","*","token"],"label":"令牌","type":"secret"}
+        ]
+      }},
+      {"path":["tags"],"label":"标签","type":"array","structureReadOnly":false,"item":{"path":["tags","*"],"label":"标签","type":"text"}}
+    ],
+    "values":{"connection":{"host":"fixture.invalid"},"accounts":[{"name":"账号A"},{"name":"账号B"}],"tags":["first","second"]},
+    "hasSecrets":[["connection","token"],["accounts","0","token"]]
+  },
+  "validChanges":[{"op":"set","path":["accounts","0","name"],"value":"新名称"},{"op":"set","path":["accounts","1","token"],"value":"fixture-replacement-only"},{"op":"unset","path":["connection","token"]}],
+  "invalidChanges":[{"op":"set","path":["accounts","*","token"],"value":"unresolved"},{"op":"set","path":["accounts"],"value":[{"name":"discarding-existing-secret"}]}]
+}

@@ -45,3 +45,24 @@ export function resolveAccountRecordTarget(conversations, accounts, target, {fre
   }
   return {status:'ready',pending:false,accountId,conversationId:conversationId || ''};
 }
+
+// View keys identify the sender account. Server mutations always use the original conversation ID.
+export function channelViews(conversations, characters) {
+  return conversations.flatMap(conversation => {
+    if (conversation.channel === 'desktop') return [conversation];
+    const target = conversation.channelTarget;
+    const views = [];
+    for (const person of characters) {
+      if (!conversation.participantIds.includes(person.id)) continue;
+      for (const account of person.accounts ?? []) {
+        if (account.platform !== target?.platform || !accountRecordConversation([conversation], account.accountId, conversation.id)) continue;
+        const channel = conversation.display?.channel ?? conversation.channelDetails ?? {};
+        const own = account.accountId === target.accountId;
+        views.push({...conversation, viewCharacterId:person.id, viewAccountId:account.accountId,
+          display:{...conversation.display,channel:{...channel,accountId:account.accountId,
+            accountLabel:own?channel.accountLabel:account.label??account.selfName,selfId:account.userId}}});
+      }
+    }
+    return views.length ? views : [conversation];
+  });
+}

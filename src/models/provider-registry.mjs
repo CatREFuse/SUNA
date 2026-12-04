@@ -7,7 +7,7 @@ import {fillOfficialPricing, normalizePricing, officialPricingFor, PRICING_SCHEM
 export const REASONING_EFFORTS = ['', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const validEffort = value => typeof value === 'string' && (value === '' || /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/u.test(value));
 const apis = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']);
-const workers = new Set(['emotion_update', 'env_update', 'work_memory_convolution', 'memory_dream', 'persona_dream', 'dream', 'diary', 'speech', 'associate_memory', 'tone']);
+const workers = new Set(['emotion_update', 'env_update', 'work_memory_convolution', 'person_profile_compression', 'periodic_memory_review', 'memory_dream', 'persona_dream', 'dream', 'diary', 'speech', 'associate_memory', 'tone']);
 const queues = new Map();
 const limit = 2 * 1024 * 1024;
 const copy = value => structuredClone(value);

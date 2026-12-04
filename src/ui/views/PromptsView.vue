@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {isWebFetchTool} from '../../core/tool-permissions.mjs'
 import ResizableSidebar from '../components/ResizableSidebar.vue'
 import {ref,computed,watch,onBeforeUnmount,nextTick} from 'vue'
 import type {Snapshot,Prompt,PromptMetadata,PromptCheckpoint,PromptTarget} from '../types'
@@ -14,14 +15,14 @@ import {VARIABLE_NAMES} from '../../core/prompts.mjs'
 import {insertPromptVariable} from '../prompt-editor.mjs'
 import variableMetadata from '../prompt-variables.json'
 const props=withDefaults(defineProps<{state:Snapshot;active:boolean;title?:string;promptTarget?:PromptTarget;globalOnly?:boolean;characterOnly?:boolean}>(),{title:'提示词',globalOnly:false,characterOnly:false}),emit=defineEmits<{refresh:[];error:[unknown];notice:[string]}>()
-const overrideOpen=ref(false),overrideCharacter=ref('default-character'),importOpen=ref(false),importEnvelope=ref<any>(),importPreview=ref<any>()
+const overrideOpen=ref(false),overrideCharacter=ref('aiko'),importOpen=ref(false),importEnvelope=ref<any>(),importPreview=ref<any>()
 const originalOpen=ref(false),originalRole=ref(''),originalError=ref('')
 let originalEpoch=0
 let automaticOriginal:{fingerprint:string;role:string;scopeRole:string|undefined}|undefined
 const originalFingerprint=(p:Prompt)=>JSON.stringify({key:p.key,version:p.version,revision:p.revision,content:p.content,draft:p.draft,label:p.label,draftLabel:p.draftLabel,metadata:p.metadata,draftMetadata:p.draftMetadata})
 const originalScopeRole=(p:Prompt)=>p.characterId??targetContext.value?.characterId??characterId.value
 const baseVersion=ref(0),baseRevision=ref(0),savingKey=ref('')
-const selected=ref(''),scope=ref('runtime'),text=ref(''),baseline=ref(''),search=ref(''),busy=ref(false),preview=ref<any>(),previewOpen=ref(false),history=ref<Prompt[]>([]),historyOpen=ref(false),characterId=ref('default-character'),importFile=ref<HTMLInputElement>(),editor=ref<HTMLTextAreaElement>(),pendingSelection=ref(''),discardOpen=ref(false)
+const selected=ref(''),scope=ref('runtime'),text=ref(''),baseline=ref(''),search=ref(''),busy=ref(false),preview=ref<any>(),previewOpen=ref(false),history=ref<Prompt[]>([]),historyOpen=ref(false),characterId=ref('aiko'),importFile=ref<HTMLInputElement>(),editor=ref<HTMLTextAreaElement>(),pendingSelection=ref(''),discardOpen=ref(false)
 const entryLabel=ref(''),metadata=ref<PromptMetadata>({}),metadataBaseline=ref(JSON.stringify({label:'',metadata:{}})),xml=ref(false),workerEditor=ref<InstanceType<typeof PromptWorkerEditor>>()
 const historyTab=ref<'versions'|'checkpoints'>('versions'),checkpoints=ref<PromptCheckpoint[]>([]),checkpointOpen=ref(false),checkpointName=ref(''),checkpointDetail=ref<PromptCheckpoint>(),checkpointDelete=ref<PromptCheckpoint>()
 const checkpointTarget=ref<Record<string,unknown>>()
@@ -35,7 +36,7 @@ function visibilityChanged(){if(document.hidden)lifecycleEpoch++}
 document.addEventListener('visibilitychange',visibilityChanged)
 function confirmLeave():Promise<boolean>{if(busy.value)return Promise.resolve(false);if(!dirty.value)return Promise.resolve(true);if(pendingLeave||discardOpen.value)return Promise.resolve(false);return new Promise(resolve=>{pendingLeave=resolve;pendingEpoch.value++;discardOpen.value=true})}
 defineExpose({confirmLeave})
-function allowedEntry(p:Prompt){return props.globalOnly?!p.characterId:props.characterOnly?Boolean(targetContext.value)&&(!p.characterId||p.characterId===targetContext.value?.characterId):!targetContext.value||!p.characterId||p.characterId===targetContext.value.characterId}
+function allowedEntry(p:Prompt){if(p.scope==='tool'&&isWebFetchTool(p.name))return false;return props.globalOnly?!p.characterId:props.characterOnly?Boolean(targetContext.value)&&(!p.characterId||p.characterId===targetContext.value?.characterId):!targetContext.value||!p.characterId||p.characterId===targetContext.value.characterId}
 const current=computed(()=>props.state.prompts.find(p=>p.key===selected.value&&allowedEntry(p))??(createdEntry.value?.key===selected.value&&allowedEntry(createdEntry.value)?createdEntry.value:undefined))
 const schedulerEntry=computed(()=>current.value?.scope==='worker'&&['group_scheduler','group_moderator'].includes(current.value.name))
 const inherited=computed(()=>Boolean(targetContext.value&&current.value&&!current.value.characterId))
@@ -147,7 +148,7 @@ const variables=VARIABLE_NAMES
 </script>
 
 <template>
-<section class="page-view prompt-page business-page">
+<section class="page-view prompt-page grok-business">
   <header class="page-header"><div><h1>{{title}}</h1></div><div class="button-row"><TooltipButton label="导入提示词配置" icon="upload" @click="importFile?.click()"/><TooltipButton label="导出提示词配置" icon="download" @click="exportConfig"/></div><input ref="importFile" hidden aria-hidden="true" tabindex="-1" type="file" accept=".json" @change="importConfig"/></header>
   <div class="prompt-workspace">
     <ResizableSidebar class="prompts-sidebar-frame" name="提示词列表" storage-key="prompts" :width="220" :min="156" :max="360"><aside class="prompt-library"><div class="segmented"><button v-for="s in [{id:'runtime',name:'主对话'},{id:'worker',name:'Workers'},{id:'tool',name:'工具'}]" :key="s.id" :aria-pressed="scope===s.id" @click="changeScope(s.id)"><Icon :name="s.id==='tool'?'tool':s.id==='worker'?'worker':'chat'" :size="14"/>{{s.name}}</button></div><div class="search-field"><Icon name="search" :size="16"/><input v-model="search" placeholder="查找提示词" aria-label="查找提示词"/></div><div class="prompt-list"><button v-for="p in entries" :key="p.key" :class="{selected:selected===p.key}" @click="select(p.key)"><Icon :name="p.scope==='tool'?'tool:'+p.name:p.scope==='worker'?'worker:'+p.name:p.name==='a2a'?'people':'chat'" :size="18"/><span class="prompt-entry-text"><strong>{{p.draftLabel??p.label??p.name}}<small v-if="p.characterId" class="prompt-owner">{{state.characters.find(c=>c.id===p.characterId)?.name}}</small></strong><span>{{p.name}}</span></span></button><p v-if="!entries.length" class="prompt-list-empty">{{search.trim()?'没有匹配的提示词':'暂无提示词'}}</p></div></aside></ResizableSidebar>
@@ -177,7 +178,7 @@ const variables=VARIABLE_NAMES
   <Modal :open="importOpen" title="导入提示词配置" @close="importOpen=false"><div class="import-changes"><div v-for="change in importPreview?.changes" :key="change.key"><span>{{change.label??change.name}}</span><small>{{({add:'新增',replace:'更新',unchanged:'不变'} as Record<string,string>)[change.change]}}<span v-if="change.overwritesDraft&&change.change!=='unchanged'"> · 含未发布草稿</span></small></div></div><footer class="form-footer"><button class="button" @click="importOpen=false">取消</button><button class="button primary" :disabled="busy" @click="confirmImport"><Icon name="upload" :size="16"/>确认导入</button></footer></Modal>
 </section>
 </template>
-<style src="../business-components.css"></style>
+<style src="../grok-business.css"></style>
 
 <style scoped>
 .prompt-original-options{flex-wrap:wrap;gap:8px 16px}.prompt-original-options .muted{overflow-wrap:anywhere}

@@ -41,7 +41,7 @@ export function validateToolPackage(manifest,files){
  if(!Array.isArray(manifest.capabilities)||manifest.capabilities.length>8||new Set(manifest.capabilities).size!==manifest.capabilities.length||manifest.capabilities.some(c=>c!=='image.generate'))fail('PLUGIN_CAPABILITIES_INVALID');
  if(!Array.isArray(manifest.tools)||!manifest.tools.length||manifest.tools.length>16||new Set(manifest.tools.map(t=>t.name)).size!==manifest.tools.length)fail('PLUGIN_TOOLS_INVALID');
  for(const tool of manifest.tools){
-  if(!plain(tool)||!/^suna_[a-z][a-z0-9_]{0,57}$/.test(tool.name??'')||['suna_webserach','suna_webfetch'].includes(tool.name)||typeof tool.description!=='string'||!tool.description.trim()||tool.description.length>8000||tool.terminate!==false||!Number.isSafeInteger(tool.timeoutMs)||tool.timeoutMs<100||tool.timeoutMs>600000||tool.parameters?.type!=='object'||tool.parameters.additionalProperties!==false)fail('PLUGIN_TOOLS_INVALID');
+  if(!plain(tool)||!/^suna_[a-z][a-z0-9_]{0,57}$/.test(tool.name??'')||['suna_webserach','suna_websearch','suna_webfetch'].includes(tool.name)||typeof tool.description!=='string'||!tool.description.trim()||tool.description.length>8000||tool.terminate!==false||tool.hookEligible!==undefined&&typeof tool.hookEligible!=='boolean'||!Number.isSafeInteger(tool.timeoutMs)||tool.timeoutMs<100||tool.timeoutMs>600000||tool.parameters?.type!=='object'||tool.parameters.additionalProperties!==false)fail('PLUGIN_TOOLS_INVALID');
   validateToolSchema(tool.parameters);
  }
  if(!plain(manifest.configSchema)||Object.keys(manifest.configSchema).length>32)fail('PLUGIN_CONFIG_SCHEMA_INVALID');

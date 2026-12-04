@@ -48,11 +48,22 @@ export function createCharacterResourceRoutes({ book, library, writeJson, isClos
     const item = /^\/([^/]+)$/.exec(tail);
     const image = /^\/([^/]+)\/image$/.exec(tail);
     const isList = !tail, isDocument = kind === 'knowledge' && item, isImage = kind === 'emojis' && image;
-    if (!isList && !isDocument && !isImage) throw httpError(404, 'RESOURCE_NOT_FOUND', '资料接口不存在');
-    const allowed = isList && ['knowledge', 'emojis'].includes(kind) ? ['GET', 'POST'] : ['GET'];
+    const isEmoji = kind === 'emojis' && item;
+    if (!isList && !isDocument && !isImage && !isEmoji) throw httpError(404, 'RESOURCE_NOT_FOUND', '资料接口不存在');
+    const allowed = isEmoji ? ['PATCH','DELETE'] : isList && ['knowledge', 'emojis'].includes(kind) ? ['GET', 'POST'] : ['GET'];
     if (!allowed.includes(method)) {
       res.setHeader('allow', allowed.join(', '));
       throw httpError(405, 'METHOD_NOT_ALLOWED', '此资料接口不支持该请求方式');
+    }
+    if (isEmoji) {
+      const id = decode(item[1]);
+      if (method === 'DELETE') writeJson(res,200,await library.removeEmoji({characterId,id}));
+      else {
+        const {name,description} = await readJson(req,16 * 1024);
+        if(isClosing())throw httpError(503,'SERVICE_CLOSING','沙之书正在关闭');
+        writeJson(res,200,await library.updateEmoji({characterId,id,name,description}));
+      }
+      return true;
     }
     if (isImage) {
       const { bytes, mime } = await library.resolveEmoji({ characterId, id: decode(image[1]) });

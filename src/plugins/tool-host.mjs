@@ -6,8 +6,8 @@ import {randomUUID} from 'node:crypto';
 import {sha256} from '../channels/archive.mjs';
 import {readToolPackage,validateToolPackage,validateToolConfig,matchesToolSchema} from './tool-package.mjs';
 const worker=fileURLToPath(new URL('./tool-worker.mjs',import.meta.url));
-const failure=code=>Object.assign(new Error(code),{code});
-const code=error=>/^[A-Z][A-Z0-9_.:-]{0,100}$/.test(error?.code??error?.message??'')?(error.code??error.message):'PLUGIN_EXECUTION_FAILED';
+const failure=code=>Object.assign(new Error(code==='permission.denied'?'本轮角色或渠道策略不允许使用该工具':code),{code});
+const code=error=>{const value=error?.code??error?.message;return value==='permission.denied'||/^[A-Z][A-Z0-9_.:-]{0,100}$/.test(value??'')?value:'PLUGIN_EXECUTION_FAILED';};
 const clone=value=>structuredClone(value);
 function cancellable(operation,signal){if(signal.aborted)return Promise.reject(failure('PLUGIN_STOPPED'));return new Promise((resolve,reject)=>{const abort=()=>reject(failure('PLUGIN_STOPPED'));signal.addEventListener('abort',abort,{once:true});Promise.resolve().then(()=>{if(signal.aborted)throw failure('PLUGIN_STOPPED');return operation()}).then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort)).catch(()=>{});});}
 const bounded=(value,max=65536)=>{const data=JSON.stringify(value);if(data===undefined||Buffer.byteLength(data)>max)throw failure('PLUGIN_PAYLOAD_INVALID');return value;};
@@ -37,11 +37,28 @@ export class ToolPluginHost{
  view(record){return {id:record.manifest.id,name:record.manifest.name,version:record.manifest.version,configVersion:record.version,kind:'tool',status:record.status,enabled:record.enabled,config:clone(record.config),configSchema:clone(record.manifest.configSchema),tools:clone(record.manifest.tools),...(record.error?{error:record.error}:{})};}
  listPlugins(){return [...this.plugins.values()].map(record=>this.view(record));}
  async importPlugin(filename){
-  this.checkOpen();const stat=await fs.stat(filename);if(!stat.isFile()||stat.size>8*1024*1024)throw failure('PLUGIN_ARCHIVE_SIZE');const bytes=await fs.readFile(filename),{manifest,files}=readToolPackage(bytes);
-  return this.serialize(manifest.id,async()=>{const previous=this.plugins.get(manifest.id);if(previous?.live)throw failure('PLUGIN_IN_USE');for(const other of this.plugins.values())if(other.manifest.id!==manifest.id&&other.manifest.tools.some(t=>manifest.tools.some(s=>t.name===s.name)))throw failure('PLUGIN_TOOL_NAME_CONFLICT');
-   const directory=path.join(this.root,`${manifest.id}-${manifest.version}-${sha256(bytes).slice(0,16)}`),temporary=await fs.mkdtemp(path.join(this.root,'.install-'));
-   try{for(const [name,data]of files){const dest=path.join(temporary,name);await fs.mkdir(path.dirname(dest),{recursive:true,mode:0o700});await fs.writeFile(dest,data,{mode:0o600,flag:'wx'});}try{await fs.rename(temporary,directory)}catch(error){if(!['EEXIST','ENOTEMPTY'].includes(error.code))throw error;}await this.verify(directory,manifest);}finally{await fs.rm(temporary,{recursive:true,force:true});}
-   const record={manifest,directory,config:validateToolConfig(manifest,{},previous?.config),version:(previous?.version??0)+1,enabled:false,status:'stopped',epoch:0,live:null,error:null};await this.persist(manifest.id,record);this.plugins.set(manifest.id,record);this.changed();return this.view(record);
+  this.checkOpen();const stat=await fs.stat(filename);if(!stat.isFile()||stat.size>8*1024*1024)throw failure('PLUGIN_ARCHIVE_SIZE');
+  return this.importArchive(await fs.readFile(filename));
+ }
+ async importArchive(bytes,{assertCurrent=()=>{}}={}){
+  this.checkOpen();assertCurrent();
+  if(!Buffer.isBuffer(bytes)||bytes.length>8*1024*1024)throw failure('PLUGIN_ARCHIVE_SIZE');
+  const {manifest,files}=readToolPackage(bytes);
+  return this.serialize(manifest.id,async()=>{assertCurrent();const previous=this.plugins.get(manifest.id);if(previous?.live)throw failure('PLUGIN_IN_USE');for(const other of this.plugins.values())if(other.manifest.id!==manifest.id&&other.manifest.tools.some(t=>manifest.tools.some(s=>t.name===s.name)))throw failure('PLUGIN_TOOL_NAME_CONFLICT');
+   const directory=path.join(this.root,`${manifest.id}-${manifest.version}-${sha256(bytes).slice(0,16)}`);
+   let published=false;
+   const record={manifest,directory,config:validateToolConfig(manifest,{},previous?.config),version:(previous?.version??0)+1,enabled:false,status:'stopped',epoch:0,live:null,error:null};
+   const temporary=await fs.mkdtemp(path.join(this.root,'.install-'));
+   try{
+    for(const [name,data]of files){const dest=path.join(temporary,name);await fs.mkdir(path.dirname(dest),{recursive:true,mode:0o700});await fs.writeFile(dest,data,{mode:0o600,flag:'wx'});}
+    assertCurrent();
+    try{await fs.rename(temporary,directory);published=true;}catch(error){if(!['EEXIST','ENOTEMPTY'].includes(error.code))throw error;}
+    await this.verify(directory,manifest);assertCurrent();await this.persist(manifest.id,record);
+   }catch(error){
+    if(published&&previous?.directory!==directory)await fs.rm(directory,{recursive:true,force:true}).catch(()=>{});
+    throw error;
+   }finally{await fs.rm(temporary,{recursive:true,force:true}).catch(()=>{});}
+   this.plugins.set(manifest.id,record);this.changed();return this.view(record);
   });
  }
  async installBuiltin(sourceDirectory){
@@ -61,14 +78,15 @@ export class ToolPluginHost{
    await this.persist(manifest.id,record);this.plugins.set(manifest.id,record);this.changed();return this.view(record);
   });
  }
- configure(id,patch,expectedVersion){this.checkOpen();const current=this.record(id);if(expectedVersion!==undefined&&current.version!==expectedVersion)throw failure('VERSION_CONFLICT');validateToolConfig(current.manifest,patch,current.config);this.cancelStarts(id);return this.serialize(id,async()=>{const record=this.record(id);if(expectedVersion!==undefined&&expectedVersion!==record.version)throw failure('VERSION_CONFLICT');const config=validateToolConfig(record.manifest,patch,record.config);this.invalidate(record);await this.stopRecord(record);const next={...record,config,version:record.version+1,enabled:false};await this.persist(id,next);Object.assign(record,next);this.changed();return this.view(record);});}
+ configure(id,patch,expectedVersion,assertCurrent=()=>{}){this.checkOpen();assertCurrent();const current=this.record(id);if(expectedVersion!==undefined&&current.version!==expectedVersion)throw failure('VERSION_CONFLICT');validateToolConfig(current.manifest,patch,current.config);this.cancelStarts(id);return this.serialize(id,async()=>{assertCurrent();const record=this.record(id);if(expectedVersion!==undefined&&expectedVersion!==record.version)throw failure('VERSION_CONFLICT');const config=validateToolConfig(record.manifest,patch,record.config);this.invalidate(record);await this.stopRecord(record);assertCurrent();const next={...record,config,version:record.version+1,enabled:false};await this.persist(id,next);Object.assign(record,next);this.changed();return this.view(record);});}
  invalidate(record){record.epoch++;record.live?.cancelStart?.();for(const binding of this.bindings)if(binding.records.has(record))binding.abort();for(const call of record.live?.calls.values()??[])call.cancel('PLUGIN_CALL_CANCELLED');}
  cancelStarts(id){for(const request of this.startRequests.get(id)??[])request.abort();}
- start(id){
-  this.checkOpen();this.record(id);const request=new AbortController(),requests=this.startRequests.get(id)??new Set();requests.add(request);this.startRequests.set(id,requests);
-  const task=this.serialize(id,()=>this.startRecord(id,request.signal));void task.finally(()=>{requests.delete(request);if(!requests.size&&this.startRequests.get(id)===requests)this.startRequests.delete(id)}).catch(()=>{});return task;
+ start(id,{signal,assertCurrent=()=>{}}={}){
+  this.checkOpen();assertCurrent();this.record(id);const request=new AbortController(),requests=this.startRequests.get(id)??new Set();requests.add(request);this.startRequests.set(id,requests);
+  const executionSignal=signal?AbortSignal.any([request.signal,signal]):request.signal;
+  const task=this.serialize(id,()=>this.startRecord(id,executionSignal,assertCurrent));void task.finally(()=>{requests.delete(request);if(!requests.size&&this.startRequests.get(id)===requests)this.startRequests.delete(id)}).catch(()=>{});return task;
  }
- async startRecord(id,signal){const check=()=>{this.checkOpen();if(signal.aborted)throw failure('PLUGIN_STOPPED');};check();const record=this.record(id);if(record.live)return this.view(record);await cancellable(()=>this.verify(record.directory,record.manifest),signal);check();const config=validateToolConfig(record.manifest,{},record.config,true);if(record.manifest.capabilities.some(cap=>typeof this.services[cap]!=='function'))throw failure('PLUGIN_SERVICE_UNAVAILABLE');for(const capability of record.manifest.capabilities){const available=this.services[capability].available;if(typeof available==='function'&&await cancellable(()=>available(clone(config),{signal}),signal)!==true)throw failure('PLUGIN_SERVICE_UNAVAILABLE');}
+ async startRecord(id,signal,assertCurrent){const check=()=>{this.checkOpen();assertCurrent();if(signal.aborted)throw failure('PLUGIN_STOPPED');};check();const record=this.record(id);if(record.live)return this.view(record);await cancellable(()=>this.verify(record.directory,record.manifest),signal);check();const config=validateToolConfig(record.manifest,{},record.config,true);if(record.manifest.capabilities.some(cap=>typeof this.services[cap]!=='function'))throw failure('PLUGIN_SERVICE_UNAVAILABLE');for(const capability of record.manifest.capabilities){const available=this.services[capability].available;if(typeof available==='function'&&await cancellable(()=>available(clone(config),{signal}),signal)!==true)throw failure('PLUGIN_SERVICE_UNAVAILABLE');}
   check();record.epoch++;record.status='starting';record.error=null;
   let child;try{child=this.fork(worker,[],{cwd:record.directory,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:process.env.LANG??'en_US.UTF-8'},execArgv:['--max-old-space-size=128'],stdio:['ignore','ignore','ignore','ipc'],serialization:'json'});}catch{record.status='failed';record.error='PLUGIN_PROCESS_FAILED';this.changed();throw failure(record.error);}
   const live={child,calls:new Map(),controller:new AbortController(),stopping:false};record.live=live;live.exit=new Promise(resolve=>child.once('close',resolve));let ready,reject;const started=new Promise((yes,no)=>{ready=yes;reject=no});live.cancelStart=()=>reject(failure('PLUGIN_STOPPED'));const timer=setTimeout(()=>reject(failure('PLUGIN_START_TIMEOUT')),10000);signal.addEventListener('abort',live.cancelStart,{once:true});if(signal.aborted)live.cancelStart();
@@ -97,7 +115,7 @@ export class ToolPluginHost{
     if(Object.hasOwn(handlers,tool.name))throw failure('PLUGIN_TOOL_NAME_CONFLICT');records.add(record);definitions.push({...clone(tool),permissionId});
     handlers[tool.name]=async args=>{
      const callController=new AbortController(),deadline=Math.min(this.clock()+tool.timeoutMs,Number.isFinite(input.deadline)?input.deadline:Infinity),callSignal=AbortSignal.any([signal,live.controller.signal,callController.signal]);
-     const check=()=>{if(this.closing||callSignal.aborted||record.live!==live||record.epoch!==epoch||record.status!=='running'||this.clock()>=deadline)throw failure('PLUGIN_CALL_CANCELLED');if(input.assertCurrent()===false||!input.allowed(permissionId))throw failure('permission.denied');};
+     const check=()=>{if(this.closing||callSignal.aborted||record.live!==live||record.epoch!==epoch||record.status!=='running'||this.clock()>=deadline)throw failure('PLUGIN_CALL_CANCELLED');if(input.assertCurrent()===false)throw failure('PLUGIN_CALL_CANCELLED');if(!input.allowed(permissionId))throw failure('permission.denied');};
      check();if(!matchesToolSchema(args,tool.parameters))throw failure('PLUGIN_ARGUMENTS_INVALID');bounded(args);if(live.calls.size>=2)throw failure('PLUGIN_BUSY');
      return new Promise((resolve,reject)=>{const callId=randomUUID(),ownedOperations=new Set();let timer,cancelling=false,cancellationReason;
       const finish=(error,result)=>{if(!live.calls.has(callId))return;if(ownedOperations.size){void Promise.allSettled([...ownedOperations]).then(()=>finish(error,result));return;}live.calls.delete(callId);clearTimeout(timer);callSignal.removeEventListener('abort',abort);try{if(cancellationReason)throw cancellationReason;if(error)throw error;check();bounded(result);resolve(result&&typeof result==='object'&&!Array.isArray(result)?{...result,terminate:false}:{result:result??null,terminate:false});}catch(e){reject(e);}};
@@ -112,7 +130,18 @@ export class ToolPluginHost{
   return {definitions,handlers,dispose:binding.dispose};
  }
  async stopRecord(record){const live=record.live;this.invalidate(record);if(!live){await Promise.allSettled([...(record.cancellationOperations??[])]);record.status='stopped';return;}if(live.stopTask)return live.stopTask;live.stopping=true;live.controller.abort();record.status='stopping';live.stopTask=(async()=>{if(live.child.connected)live.child.send({type:'stop'},()=>{});const timer=setTimeout(()=>live.child.kill('SIGKILL'),1500);try{await live.exit;await Promise.allSettled([...(record.cancellationOperations??[])])}finally{clearTimeout(timer);if(record.live===live)record.live=null;record.status='stopped';}})();return live.stopTask;}
- stop(id){this.checkOpen();this.cancelStarts(id);const record=this.record(id);this.invalidate(record);return this.serialize(id,async()=>{await this.stopRecord(record);await this.persist(id,{...record,enabled:false});record.enabled=false;this.changed();return this.view(record);});}
+ stop(id,assertCurrent=()=>{}){this.checkOpen();assertCurrent();this.cancelStarts(id);const record=this.record(id);this.invalidate(record);return this.serialize(id,async()=>{assertCurrent();await this.stopRecord(record);assertCurrent();await this.persist(id,{...record,enabled:false});record.enabled=false;this.changed();return this.view(record);});}
+ remove(id,assertCurrent=()=>{}){
+  this.checkOpen();assertCurrent();this.cancelStarts(id);
+  return this.serialize(id,async()=>{
+   assertCurrent();const record=this.record(id);
+   await this.stopRecord(record);assertCurrent();
+   await this.persist(id,null);this.plugins.delete(id);this.changed();
+   // The registry removal is the authority transition. Cleanup must not make it appear reversible.
+   await fs.rm(record.directory,{recursive:true,force:true}).catch(()=>{});
+   return {id,removed:true};
+  });
+ }
  async resume(){for(const record of this.plugins.values())if(record.enabled)try{await this.start(record.manifest.id)}catch(error){this.log('plugin.start.failed',{pluginId:record.manifest.id,code:code(error)});}}
  close(){if(this.closeTask)return this.closeTask;this.closing=true;for(const id of this.startRequests.keys())this.cancelStarts(id);for(const binding of this.bindings)binding.abort();for(const record of this.plugins.values())this.invalidate(record);this.closeTask=(async()=>{await Promise.allSettled([...this.queues.values()]);await Promise.allSettled([...this.plugins.values()].map(record=>this.stopRecord(record)));await this.writes.catch(()=>{});this.bindings.clear();})();return this.closeTask;}
 }

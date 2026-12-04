@@ -7,20 +7,20 @@ import TooltipButton from './TooltipButton.vue'
 import Icon from './Icon.vue'
 import SettingsGroup from './SettingsGroup.vue'
 import type {OperationState,ProviderId,SearchStatus} from './web-access-types'
-type OperationId='search'|'fetch'
+type OperationId='search'
 type ProviderStatus=SearchStatus['operations'][OperationId]['providers'][number]
 type Draft={enabled:boolean;apiKey:string;baseURL:string;baseline:{enabled:boolean;baseURL:string};version:number;loaded:boolean}
 const props=defineProps<{active:boolean}>(),emit=defineEmits<{refresh:[];notice:[string]}>()
-const operationIds:OperationId[]=['search','fetch']
-const supported:Record<OperationId,ProviderId[]>={search:['tavily','deepseek'],fetch:['deepseek']}
+const operationIds:OperationId[]=['search']
+const supported:Record<OperationId,ProviderId[]>={search:['tavily','deepseek']}
 const defaultBaseURL={tavily:'https://api.tavily.com/search',deepseek:'https://api.deepseek.com/v1/tools'}
 const providerName=(id?:ProviderId)=>id==='deepseek'?'DeepSeek':id==='tavily'?'Tavily':'未记录服务'
-const operationName=(id:OperationId)=>id==='search'?'Search':'Fetch'
-const drafts=ref<Record<OperationId,Partial<Record<ProviderId,Draft>>>>({search:{},fetch:{}})
-const orderDraft=ref<Record<OperationId,ProviderId[]>>({search:[],fetch:[]}),orderBaseline=ref<Record<OperationId,ProviderId[]>>({search:[],fetch:[]}),orderVersion=ref({search:0,fetch:0})
+const operationName=(_id:OperationId)=>'网页搜索'
+const drafts=ref<Record<OperationId,Partial<Record<ProviderId,Draft>>>>({search:{}})
+const orderDraft=ref<Record<OperationId,ProviderId[]>>({search:[]}),orderBaseline=ref<Record<OperationId,ProviderId[]>>({search:[]}),orderVersion=ref({search:0})
 const selectedOperation=ref<OperationId>('search'),selectedProvider=ref<ProviderId>('tavily'),searchStatus=ref<SearchStatus>(),compatible=ref(false),loading=ref(false),saving=ref(false),loadError=ref('')
-const errors=ref<Record<OperationId,string>>({search:'',fetch:''}),orderError=ref<Record<OperationId,string>>({search:'',fetch:''})
-const addSelection=ref<Record<OperationId,ProviderId>>({search:'tavily',fetch:'deepseek'}),pendingRemoval=ref<{operation:OperationId;provider:ProviderId}>(),announcement=ref(''),orderElement=ref<HTMLElement>()
+const errors=ref<Record<OperationId,string>>({search:''}),orderError=ref<Record<OperationId,string>>({search:''})
+const addSelection=ref<Record<OperationId,ProviderId>>({search:'tavily'}),pendingRemoval=ref<{operation:OperationId;provider:ProviderId}>(),announcement=ref(''),orderElement=ref<HTMLElement>()
 const busy=computed(()=>loading.value||saving.value)
 const draft=computed(()=>drafts.value[selectedOperation.value][selectedProvider.value])
 const currentProvider=computed(()=>searchStatus.value?.operations[selectedOperation.value].providers.find(row=>row.id===selectedProvider.value))
@@ -57,7 +57,6 @@ const reasonLabels:Record<string,string>={
   SEARCH_CLOSED:'网页服务已关闭，请重新打开设置后重试。',
   SEARCH_API_KEY_REQUIRED:'请填写 API Key 后保存并启用。',
   SEARCH_DISABLED:'网页服务已停用，请保存并启用后重试。',
-  WEBFETCH_UNSUPPORTED:'当前 Provider 不支持网页读取，请切换 Provider。',
 }
 function safeText(error:unknown){
  const code=error&&typeof error==='object'&&'code' in error?String(error.code):''
@@ -78,7 +77,7 @@ function validStatus(value:unknown):value is SearchStatus{
 }
 function copyProvider(provider:ProviderStatus,version:number):Draft{return {enabled:provider.enabled,apiKey:'',baseURL:provider.baseURL,baseline:{enabled:provider.enabled,baseURL:provider.baseURL},version,loaded:true}}
 function acceptRead(value:unknown){
- if(!validStatus(value)){compatible.value=false;loadError.value='当前服务版本不支持独立的 Search / Fetch 配置，请更新并重启应用服务后重新读取。已有修改已保留。';return false}
+ if(!validStatus(value)){compatible.value=false;loadError.value='当前服务版本不支持网页搜索配置，请更新并重启应用服务后重新读取。已有修改已保留。';return false}
  if(searchStatus.value&&value.version<searchStatus.value.version)return false
  compatible.value=true;loadError.value=''
  for(const operation of operationIds){const group=value.operations[operation]
@@ -108,7 +107,7 @@ function applyMutation(status:SearchStatus,previousVersion:number,skip?:{operati
  searchStatus.value=status;compatible.value=true;syncAddSelection()
 }
 async function mutate(operation:OperationId,body:Record<string,unknown>,onSuccess:(status:SearchStatus)=>void){
- if(!compatible.value||busy.value||dragging.value||disposed||!searchStatus.value)return false
+ if(operation!=='search'||!compatible.value||busy.value||dragging.value||disposed||!searchStatus.value)return false
  const key=++generation;saving.value=true;errors.value[operation]='';loadError.value=''
  try{const status=await request<unknown>('/search/settings',{operation,...body},'PATCH')
  if(key!==generation||disposed)return false
@@ -192,7 +191,7 @@ function finishDrag(event?:PointerEvent,cancel=false){const drag=dragging.value;
  dragging.value=undefined;if(cancel)orderDraft.value[drag.operation]=[...drag.before]
  if(drag.element.hasPointerCapture(drag.pointerId))drag.element.releasePointerCapture(drag.pointerId)
 }
-function operationLabel(operation?:OperationState){if(!operation)return loading.value?'读取中…':'未读取';return {unconfigured:'未配置密钥',disabled:'已停用',unverified:'已配置',connected:'已连接',error:'调用失败',unsupported:'不支持网页读取',closed:'已关闭'}[operation.status]??'状态未知'}
+function operationLabel(operation?:OperationState){if(!operation)return loading.value?'读取中…':'未读取';return {unconfigured:'未配置密钥',disabled:'已停用',unverified:'已配置',connected:'已连接',error:'调用失败',unsupported:'不支持此操作',closed:'已关闭'}[operation.status]??'状态未知'}
 function operationReason(operation?:OperationState){return operation?.status==='error'?(reasonLabels[operation.reason??'']??'调用失败，请检查配置或稍后重试。'):''}
 function checkedAt(value:string){const date=new Date(value);return Number.isNaN(date.getTime())?'':date.toLocaleString()}
 const recentCalls=computed(()=>operationIds.flatMap(operation=>{const state=searchStatus.value?.operations[operation].state;return state&&['connected','error'].includes(state.status)&&(state.provider||state.lastCheckedAt||state.attempts?.length)?[{name:operationName(operation),state,provider:providerName(state.provider),detail:operationReason(state),attempts:(state.attempts??[]).map(attempt=>({provider:providerName(attempt.provider),result:attempt.ok?'成功':operationReason({available:false,status:'error',reason:attempt.code})}))}]:[]}))
@@ -207,10 +206,10 @@ onBeforeUnmount(()=>{window.removeEventListener('blur',cancelDrag);document.remo
 </script>
 
 <template>
- <section ref="orderElement" class="search-settings" aria-label="网页工具设置" :aria-busy="busy" @pointermove="dragMove" @pointerup="finishDrag($event)" @pointercancel="finishDrag($event,true)" @lostpointercapture="finishDrag($event,true)">
+ <section ref="orderElement" class="search-settings" aria-label="网页搜索设置" :aria-busy="busy" @pointermove="dragMove" @pointerup="finishDrag($event)" @pointercancel="finishDrag($event,true)" @lostpointercapture="finishDrag($event,true)">
   <div v-if="loadError" class="compatibility-feedback" role="alert"><p>{{loadError}}</p><button type="button" class="button" :disabled="busy" @click="loadSearch"><Icon name="refresh" :size="16"/>重新读取</button></div>
   <SettingsGroup v-for="operation in operationIds" :key="operation" :title="operationName(operation)">
-   <div class="settings-card-row"><span>启用 {{operationName(operation)}}</span><ToggleSwitch :model-value="searchStatus?.operations[operation].enabled??false" :aria-label="`启用 ${operationName(operation)}`" :disabled="!compatible||busy" @update:model-value="setOperationEnabled($event,operation)"/></div>
+   <div class="settings-card-row"><span>启用{{operationName(operation)}}</span><ToggleSwitch :model-value="searchStatus?.operations[operation].enabled??false" :aria-label="`启用${operationName(operation)}`" :disabled="!compatible||busy" @update:model-value="setOperationEnabled($event,operation)"/></div>
    <div v-for="(id,index) in orderDraft[operation]" :key="id" class="settings-card-row provider-row" :class="{'is-dragging':dragging?.operation===operation&&dragging.id===id}" :data-provider-row="operation" :data-provider="id">
     <TooltipButton v-if="orderDraft[operation].length>1" class="drag-handle" :data-handle="`${operation}:${id}`" :label="`调整 ${operationName(operation)} ${providerName(id)} 顺序`" tooltip="拖动调整顺序；方向键、Home、End 排序" icon="grip-vertical" :size="18" :disabled="!compatible||busy||orderDraft[operation].length<2" @pointerdown="beginDrag($event,operation,id)" @keydown="reorderKey($event,operation,id)"/>
     <div class="settings-card-copy"><div class="provider-name"><Icon :name="id==='deepseek'?'brand:deepseek':'search'" :size="19"/><span>{{providerName(id)}}</span><span class="order-position">{{index+1}}</span></div><p>{{operationLabel(searchStatus?.operations[operation].providers.find(row=>row.id===id)?.state)}}</p></div>

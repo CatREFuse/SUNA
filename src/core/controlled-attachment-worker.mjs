@@ -1,8 +1,10 @@
+import {imageInfo} from './workbench-media.mjs';
+import {decodeJpegStrict} from './jpeg-validation.mjs';
 // Private archive worker: cwd is an inode-verified storage anchor; no caller path is accepted.
 import {open,mkdir,readdir,unlink,rename,lstat} from 'node:fs/promises';
 import {constants,openSync,closeSync,writeFileSync,fsyncSync,renameSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
-const limits={fileBytes:512*1024*1024,totalBytes:1024*1024*1024,count:16,archiveBytes:4*1024*1024*1024,archiveCount:4096,chunkBytes:2*1024*1024,readBytes:256*1024,uploads:2};
+const limits={fileBytes:Number.MAX_SAFE_INTEGER,totalBytes:Number.MAX_SAFE_INTEGER,count:Number.MAX_SAFE_INTEGER,archiveBytes:Number.MAX_SAFE_INTEGER,archiveCount:Number.MAX_SAFE_INTEGER,chunkBytes:2*1024*1024,readBytes:256*1024,uploads:2};
 const fail=(code,message)=>{throw Object.assign(new Error(message),{code});};
 const token=()=>randomBytes(24).toString('hex');
 const digest=b=>createHash('sha256').update(b).digest('hex');
@@ -14,7 +16,7 @@ const parentAnchor=await lstat('.',{bigint:true});if(!parentAnchor.isDirectory()
 const leaf=process.env.SUNA_ARCHIVE_LEAF;if(typeof leaf!=='string'||!leaf||/[\/\\\x00-\x1f]/.test(leaf)||['.','..'].includes(leaf))throw new Error('Invalid archive leaf');try{await mkdir(leaf,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}const beforeAnchor=await lstat(leaf,{bigint:true});if(!beforeAnchor.isDirectory()||beforeAnchor.isSymbolicLink())throw new Error('Invalid archive root');process.chdir(leaf);const anchor=await lstat('.',{bigint:true});if(JSON.stringify(identity(anchor))!==JSON.stringify(identity(beforeAnchor)))throw new Error('Archive anchor changed');
 let records=[],requests={},closed=false;const uploads=new Map(),readers=new Map();
 async function bounded(file,max){const h=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);try{const s=await h.stat();if(!s.isFile()||s.nlink!==1||s.size>max)fail('ATTACHMENT_STORAGE_INVALID','附件存储无效');const bytes=Buffer.alloc(s.size+1);let used=0;while(used<bytes.length){const r=await h.read(bytes,used,bytes.length-used,used);if(!r.bytesRead)break;used+=r.bytesRead;}if(used!==s.size)fail('ATTACHMENT_CHANGED','附件已变化');return bytes.subarray(0,used);}finally{await h.close();}}
-try{const state=JSON.parse(await bounded('index.json',4*1024*1024));if(state.schemaVersion!==1||!Array.isArray(state.records)||state.records.length>limits.archiveCount||!state.requests||state.records.some(r=>!id(r.id)||!validMeta({requestId:r.requestId,conversationId:r.conversationId,name:r.name,mime:r.mime,size:r.size})||!/^[a-f0-9]{64}$/.test(r.sha256)))fail('ATTACHMENT_STORAGE_INVALID','附件索引无效');records=state.records;requests=state.requests;}catch(e){if(e.code!=='ENOENT')throw e;}
+try{const state=JSON.parse(await bounded('index.json',Number.MAX_SAFE_INTEGER));if(state.schemaVersion!==1||!Array.isArray(state.records)||state.records.length>limits.archiveCount||!state.requests||state.records.some(r=>!id(r.id)||!validMeta({requestId:r.requestId,conversationId:r.conversationId,name:r.name,mime:r.mime,size:r.size})||!/^[a-f0-9]{64}$/.test(r.sha256)))fail('ATTACHMENT_STORAGE_INVALID','附件索引无效');records=state.records;requests=state.requests;}catch(e){if(e.code!=='ENOENT')throw e;}
 for(const name of await readdir('.'))if(/^pending_[a-f0-9]{48}$/.test(name)||/^url_[a-f0-9]{48}\.blob$/.test(name)&&!records.some(r=>r.id+'.blob'===name))await unlink(name);
 function persist(next,req){const name='pending_'+token();let fd;try{fd=openSync(name,'wx',0o600);writeFileSync(fd,JSON.stringify({schemaVersion:1,records:next,requests:req}));fsyncSync(fd);closeSync(fd);fd=undefined;renameSync(name,'index.json');records=next;requests=req;}finally{if(fd!==undefined)closeSync(fd);}}
 const publicRecord=r=>({...r,mime:r.mime||'application/octet-stream',kind:'file',delivery:'controlled-url',url:`/api/conversations/${encodeURIComponent(r.conversationId)}/controlled-attachments/${r.id}/download`});
@@ -27,7 +29,27 @@ async function action(method,x){await expire();if(closed)fail('ATTACHMENT_CLOSED
  if(['chunk','commit','cancel'].includes(method)){const u=uploads.get(x.uploadId);if(!u&&method==='commit'){const prior=Object.values(requests).find(r=>r.uploadId===x.uploadId);if(prior){const record=find(x.conversationId,prior.id);return {status:'ready',attachment:publicRecord(record)};}}if(!u||u.meta.conversationId!==x.conversationId)fail('UPLOAD_EXPIRED','上传已失效');if(method==='cancel'){uploads.delete(u.uploadId);await u.h.close();await unlink(u.pending);return {cancelled:true};}if(method==='chunk'){if(typeof x.data!=='string'||x.data.length>Math.ceil(limits.chunkBytes/3)*4||!Number.isSafeInteger(x.offset)||x.offset<0)fail('ATTACHMENT_INVALID','上传片段无效');const b=Buffer.from(x.data,'base64');try{if(b.toString('base64')!==x.data||!b.length||b.length>limits.chunkBytes)fail('ATTACHMENT_INVALID','上传片段无效');const sha=digest(b);if(u.last&&x.offset===u.last.offset&&b.length===u.last.length&&sha===u.last.sha256)return {offset:u.offset};if(x.offset!==u.offset||x.offset+b.length>u.meta.size)fail('UPLOAD_OFFSET','上传位置不一致');let written=0;while(written<b.length){const {bytesWritten}=await u.h.write(b,written,b.length-written,u.offset+written);if(!bytesWritten)fail('ATTACHMENT_STORAGE_INVALID','附件写入失败');written+=bytesWritten;}u.hash.update(b);u.last={offset:u.offset,length:b.length,sha256:sha};u.offset+=b.length;u.expires=Date.now()+120000;return {offset:u.offset};}finally{b.fill(0);}}
  if(u.offset!==u.meta.size)fail('UPLOAD_INCOMPLETE','附件尚未上传完整');await u.h.sync();await u.h.close();const attachmentId='url_'+token(),r={...u.meta,id:attachmentId,sha256:u.hash.digest('hex'),createdAt:new Date().toISOString()};try{await rename(u.pending,attachmentId+'.blob');persist([...records,r],{...requests,[u.key]:{fingerprint:u.fingerprint,id:attachmentId,uploadId:u.uploadId}});}catch(e){await unlink(attachmentId+'.blob').catch(()=>{});throw e;}finally{uploads.delete(u.uploadId);}return {status:'ready',attachment:publicRecord(r)};
  }
- if(method==='list'){if(!Array.isArray(x.ids)||x.ids.length>4096||new Set(x.ids).size!==x.ids.length)fail('ATTACHMENT_INVALID','附件列表无效');return x.ids.map(key=>publicRecord(find(x.conversationId,key)));}
+ if(method==='list'){if(!Array.isArray(x.ids)||new Set(x.ids).size!==x.ids.length)fail('ATTACHMENT_INVALID','附件列表无效');return x.ids.map(key=>publicRecord(find(x.conversationId,key)));}
+ if(method==='originalImage'){
+   const record=find(x.conversationId,x.id);
+   if(record.size>Math.min(8*1024*1024,x.maxBytes))fail('ATTACHMENT_IMAGE_LIMIT','表情包超过 8 MiB');
+   const opened=await verifiedOpen(record);
+   try{
+     const data=Buffer.alloc(record.size);
+     try{
+       let offset=0;
+       while(offset<data.length){
+         const {bytesRead}=await opened.h.read(data,offset,data.length-offset,offset);
+         if(!bytesRead)fail('ATTACHMENT_CHANGED','附件已变化');
+         offset+=bytesRead;
+       }
+       if(digest(data)!==record.sha256)fail('ATTACHMENT_CHANGED','附件已变化');
+       const descriptor=imageInfo(data);
+       if(descriptor.mime==='image/jpeg')await decodeJpegStrict(data);
+       return {data:data.toString('base64'),descriptor};
+     }finally{data.fill(0);}
+   }finally{await opened.h.close();}
+ }
  if(method==='image'){const record=find(x.conversationId,x.id),opened=await verifiedOpen(record);try{const header=Buffer.alloc(12);await opened.h.read(header,0,12,0);const supported=header.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||header[0]===255&&header[1]===216||/^GIF8[79]a$/.test(header.toString('ascii',0,6))||header.toString('ascii',0,4)==='RIFF'&&header.toString('ascii',8,12)==='WEBP';header.fill(0);if(!supported)fail('ATTACHMENT_IMAGE_UNSUPPORTED','仅支持PNG/JPEG/GIF/WebP图片；原件仍可下载');const {default:sharp}=await import('sharp'),options={limitInputPixels:128*1024*1024,failOn:'warning',sequentialRead:true},source='/dev/fd/'+opened.h.fd;
  const meta=await sharp(source,options).timeout({seconds:10}).metadata();if(!['png','jpeg','webp','gif'].includes(meta.format)||!meta.width||!meta.height||meta.width*meta.height>128*1024*1024)fail('ATTACHMENT_IMAGE_UNSUPPORTED','该附件不是安全范围内的支持图片');
  const maxBytes=Math.min(8*1024*1024,Number.isSafeInteger(x.maxBytes)&&x.maxBytes>0?x.maxBytes:8*1024*1024),deadline=Date.now()+10000;let output;

@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import test from 'node:test';
+import {createAssetStore} from '../src/assets/asset-store.mjs';
+import {normalizeImportedOutfit} from '../src/core/character-outfits.mjs';
+import {packagePlugin} from '../scripts/package-plugin.mjs';
+import {TtufHost} from '../src/plugins/ttuf-host.mjs';
+import {activePetScenes,readActivePetScene} from '../src/plugins/pet-scene.mjs';
+import {emotionKey} from '../src/avatar/cue.js';
+import {resolveSunaCue} from '../src/avatar/suna-plana.js';
+import mark from '../src/ui/grok/mark-core.mjs';
+
+const plugin=new URL('../plugins/ocean-classroom/',import.meta.url);
+test('scene plugin publishes only running, distinctly bound roles and serves its checked GLB',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'suna-3d-test-'));
+  const host=new TtufHost({pluginRoot:path.join(dir,'installed')});
+  t.after(async()=>{await host.close();await fs.rm(dir,{recursive:true,force:true})});
+  await host.init();
+  const archive=await packagePlugin(plugin.pathname,dir);
+  const {id}=await host.importPlugin(archive.path);
+  assert.deepEqual(activePetScenes(host),[]);assert.equal(await readActivePetScene(host,id),null);
+  await host.configure(id,{arona:'role-a',plana:'role-b'});await host.start(id);
+  const [room]=activePetScenes(host);
+  assert.deepEqual(room.actors.map(a=>a.id),['role-a','role-b']);
+  const data=await readActivePetScene(host,id);
+  const store=createAssetStore({dataDir:dir});
+  const glb=await store.importBytes({name:'3D.glb'},data);
+  assert.deepEqual(normalizeImportedOutfit(glb),glb);
+  await host.stop(id);assert.deepEqual(activePetScenes(host),[]);assert.equal(await readActivePetScene(host,id),null);
+  await host.configure(id,{arona:'same',plana:'same'});await assert.rejects(host.start(id));assert.deepEqual(activePetScenes(host),[]);
+});
+test('SUNA keys, structured emotions, working aliases and distinct head interactions',()=>{
+  for(const state of mark.states)assert.ok(resolveSunaCue({state}),'missing '+state);
+  for(const expression of mark.expressions)assert.ok(resolveSunaCue({expression}),'missing '+expression);
+  for(const state of ['working','Working_A','Working_F','computing'])assert.equal(resolveSunaCue({state}).motion,'Plana_Personal_MacBook');
+  assert.equal(emotionKey({desc:'有一点害羞'}),'shy');
+  assert.equal(emotionKey({key:'happy',desc:'平静'}),'happy');
+  assert.equal(emotionKey({pad:{p:-.8,a:.7}}),'angry');
+  assert.equal(emotionKey(null),'idle');
+  assert.notEqual(resolveSunaCue({motion:'headpat'}).motion,resolveSunaCue({motion:'headrub'}).motion);
+});

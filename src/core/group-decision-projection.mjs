@@ -10,6 +10,14 @@ export function projectGroupDecision(value){
   return {shouldReply:value.shouldReply,reason:value.reason,resolvedReferences:refs};
 }
 
+export function selectGroupDecisionContext(records,messages){
+  const retainedIds=new Set(messages.map(message=>message.id));
+  return records.filter(record=>retainedIds.has(record.anchorMessageId)).map(record=>({
+    ...record,
+    decision:{...record.decision,resolvedReferences:record.decision.resolvedReferences.filter(ref=>ref.messageIds.every(id=>retainedIds.has(id)))},
+  }));
+}
+
 /** Host-owned context data, never a user message or a grant of tool authority. */
 export function withGroupDecisionContext(input,records=[]){
   if(!records.length)return input;

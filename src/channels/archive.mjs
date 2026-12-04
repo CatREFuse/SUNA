@@ -87,7 +87,7 @@ export function validateManifest(manifest, files) {
       typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 100 || manifest.entry !== 'index.mjs') throw new Error('PLUGIN_MANIFEST_INVALID');
   if (manifest.platform !== undefined && (typeof manifest.platform !== 'string' || !/^[a-z][a-z0-9-]{1,63}$/.test(manifest.platform))) throw new Error('PLUGIN_PLATFORM_INVALID');
   if (manifest.administratorProtocol!==undefined&&!supportsAdministratorProtocol(manifest))throw new Error('PLUGIN_ADMINISTRATOR_PROTOCOL_INVALID');
-  if (!Array.isArray(manifest.capabilities) || manifest.capabilities.some(x => !['private', 'group', 'login-qr', 'webhook', 'polling', 'websocket'].includes(x))) throw new Error('PLUGIN_CAPABILITIES_INVALID');
+  if (!Array.isArray(manifest.capabilities) || manifest.capabilities.some(x => !['private', 'group', 'login-qr', 'webhook', 'polling', 'websocket', 'structured-citation-v1'].includes(x))) throw new Error('PLUGIN_CAPABILITIES_INVALID');
   if (!manifest.configSchema || typeof manifest.configSchema !== 'object' || Array.isArray(manifest.configSchema) || Object.keys(manifest.configSchema).length > 32) throw new Error('PLUGIN_CONFIG_SCHEMA_INVALID');
   for (const [key, field] of Object.entries(manifest.configSchema)) {
     if (!/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(key) || ['constructor', 'prototype', '__proto__', 'administratorUid', 'administratorUids'].includes(key) || !field || !['string', 'secret', 'select', 'boolean'].includes(field.type) || typeof field.label !== 'string' || field.label.length > 100 || (field.default !== undefined && typeof field.default !== (field.type === 'boolean' ? 'boolean' : 'string'))) throw new Error('PLUGIN_CONFIG_SCHEMA_INVALID');

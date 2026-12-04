@@ -1,3 +1,4 @@
+import {safeProviderRequests} from '../runtime/provider-stream-timing.mjs';
 import {usageDashboard} from './usage-dashboard.mjs';
 // This ledger contains structured facts only. It is independent of the bounded
 // diagnostic log and never accepts prompts, tool arguments, credentials or raw events.
@@ -6,10 +7,10 @@ const fields = ['input', 'cacheRead', 'cacheWrite', 'cacheWrite1h', 'cacheWrite3
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const text = (value, max = 300) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value) ? value : null;
-const redactText=value=>value
+export const redactText=value=>value
   .replace(/\b(?:Bearer|Basic)\s+\S+|\bsk-[\w-]{12,}\b/gi,'[已隐藏]')
   // Quoted values are consumed before their surrounding whitespace can be
-  // normalized or truncated. This is intentionally log-only sanitization.
+  // normalized or truncated. Redact before shortening display text.
   .replace(/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|token|password|secret|credential|authorization)["']?\s*[=:]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}&]+)/gi,'$1[已隐藏]')
   .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi,'$1[已隐藏]@')
   .replace(/([?&](?:token|key|secret|password|access_token|refresh_token|api_key|credential)=)[^\s&]+/gi,'$1[已隐藏]');
@@ -50,7 +51,7 @@ export function normalizeUsage(value, options = {}) {
 }
 
 function timing(value = {}) {
-  return {...Object.fromEntries(['ttftMs', 'generationMs', 'totalMs', 'tps'].map(key => [key, positive(value?.[key])])), scope: safeText(value?.scope, 100)};
+  return {...safeProviderRequests(value?.providerRequests),...Object.fromEntries(['ttftMs', 'generationMs', 'totalMs', 'tps'].map(key => [key, positive(value?.[key])])), scope: safeText(value?.scope, 100)};
 }
 function cost(value) {
   if (!value || typeof value !== 'object') return null;

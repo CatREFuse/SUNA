@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readZip, sha256, validateManifest } from './archive.mjs';
 
-const ACTIONS = new Set(['send_msg', 'send_private_msg', 'send_group_msg', 'get_status', 'get_login_info', 'get_friend_list', 'get_group_list', 'get_group_member_list', 'get_image', 'get_file', 'get_msg', 'get_forward_msg', 'delete_msg']);
+const ACTIONS = new Set(['set_input_status', 'send_msg', 'send_private_msg', 'send_group_msg', 'get_status', 'get_login_info', 'get_friend_list', 'get_friend_msg_history', 'get_group_list', 'get_group_member_list', 'get_group_member_info', 'get_image', 'get_file', 'get_group_file_url', 'get_private_file_url', 'get_msg', 'get_forward_msg', 'fetch_ptt_text', 'delete_msg']);
 function secretRedactor(config, schema = {}) {
   return value => {
     let result = String(value ?? '');

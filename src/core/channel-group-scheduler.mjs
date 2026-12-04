@@ -80,12 +80,12 @@ export function createChannelGroupScheduler({getPolicy,isBusy=()=>false,onDirect
   function cleanup(ctx){gc(ctx);collectIdle();}
   const liveSource=(ctx,id)=>[...ctx.direct.values(),...ctx.followup.values(),...(ctx.ambient?[ctx.ambient]:[]),...ctx.ready,...(ctx.flight?[ctx.flight.job]:[])].some(job=>job.ids.has(id));
   function report(error,job){try{onError(error,job);}catch{}}
-  function policy(ctx){try{const raw=getPolicy(ctx.characterId,ctx.conversationId);return raw?{...raw,...resolveChannelGroupTiming(raw),enabled:raw.enabled!==false}:null;}catch(error){report(error,{characterId:ctx.characterId,conversationId:ctx.conversationId});return null;}}
+  function policy(ctx,globalPolicy){try{const raw=getPolicy(ctx.characterId,ctx.conversationId,globalPolicy);return raw?{...raw,...resolveChannelGroupTiming(raw),enabled:raw.enabled!==false}:null;}catch(error){report(error,{characterId:ctx.characterId,conversationId:ctx.conversationId});return null;}}
   const available=ctx=>!closed&&policy(ctx)!==null;
   function busy(ctx){try{return !!isBusy(ctx.characterId,ctx.conversationId);}catch(error){report(error,{characterId:ctx.characterId,conversationId:ctx.conversationId});return true;}}
   function clear(job){if(job.timer!==undefined)clearTimer(job.timer);job.timer=undefined;}
   function view(job){return {characterId:job.characterId,conversationId:job.conversationId,kind:job.kind,route:job.kind==='direct'?'direct':'ambient',batchId:job.batchId,trigger:clone(job.trigger),replyAnchorId:job.replyAnchorId,triggerIds:[...job.ids],messageCount:job.ids.size,firstAt:job.firstAt,lastAt:job.lastAt,dueAt:iso(job.due),...(job.senderId?{senderId:job.senderId,senderType:job.senderType}:{}),...(job.parentBatchId?{parentBatchId:job.parentBatchId}:{}),waitingForRun:job.sealed===true};}
-  function stateFor(ctx){
+  function stateFor(ctx,globalPolicy){
     let phase='idle';
     if(closed)phase='closed';
     else if(ctx.flight)phase=ctx.flight.started?(ctx.flight.job.kind==='direct'?'replying':'deciding'):'queued';
@@ -94,7 +94,7 @@ export function createChannelGroupScheduler({getPolicy,isBusy=()=>false,onDirect
     else if(ctx.followup.size)phase='debouncing-watch';
     else if(ctx.watchers.size)phase='watching';
     else if(ctx.ambient)phase='waiting-ambient';
-    return {characterId:ctx.characterId,conversationId:ctx.conversationId,phase,pendingDirect:[...ctx.direct.values()].map(job=>({senderId:job.senderId,senderType:job.senderType,replyAnchorId:job.replyAnchorId,messageCount:job.ids.size,dueAt:iso(job.due)})),watchers:[...ctx.watchers.values()].map(watch=>({senderId:watch.senderId,senderType:watch.senderType,remainingBatches:watch.remaining,startedByTriggerId:watch.triggerId})),ambient:ctx.ambient?{messageCount:ctx.ambient.ids.size,dueAt:iso(ctx.ambient.due),threshold:policy(ctx)?.messageThreshold??CHANNEL_GROUP_TIMING_DEFAULTS.messageThreshold}:null,readyCount:ctx.ready.length,lastResult:ctx.lastResult?{...ctx.lastResult}:null};
+    return {characterId:ctx.characterId,conversationId:ctx.conversationId,phase,pendingDirect:[...ctx.direct.values()].map(job=>({senderId:job.senderId,senderType:job.senderType,replyAnchorId:job.replyAnchorId,messageCount:job.ids.size,dueAt:iso(job.due)})),watchers:[...ctx.watchers.values()].map(watch=>({senderId:watch.senderId,senderType:watch.senderType,remainingBatches:watch.remaining,startedByTriggerId:watch.triggerId})),ambient:ctx.ambient?{messageCount:ctx.ambient.ids.size,dueAt:iso(ctx.ambient.due),threshold:policy(ctx,globalPolicy)?.messageThreshold??CHANNEL_GROUP_TIMING_DEFAULTS.messageThreshold}:null,readyCount:ctx.ready.length,lastResult:ctx.lastResult?{...ctx.lastResult}:null};
   }
   const changed=ctx=>{try{onChange(stateFor(ctx));}catch(error){report(error,{characterId:ctx.characterId,conversationId:ctx.conversationId});}};
   function result(ctx,job,status,code){ctx.lastResult={kind:job.kind,batchId:job.batchId,status,stage:'dispatch',at:iso(now()),...(code?{code}:{})};}
@@ -247,9 +247,19 @@ export function createChannelGroupScheduler({getPolicy,isBusy=()=>false,onDirect
     if(closed||!ctx||!Number.isFinite(offeredAt)||!available(ctx))return false;
     ctx.lastActivityAt=Math.max(ctx.lastActivityAt,offeredAt);if(ctx.ambient)arm(ctx,ctx.ambient);changed(ctx);cleanup(ctx);return true;
   }
+  // A direct wake needs a verified delivery receipt for followup watching,
+  // but never occupies the scheduler's debounce, decision or ready queues.
+  function directReceipt(characterId,conversationId,trigger,at){
+    const ctx=context(characterId,conversationId);
+    const job=make(ctx,trigger,'direct',at),snapshot=compact(job);
+    ctx.latestDirect.set(job.actor,job.batchId);
+    ctx.known.set(job.batchId,snapshot);
+    ctx.proofs.set(job.batchId,{job:snapshot,hostAdmitted:true,controller:new AbortController(),runId:null,used:false});
+    return view(job);
+  }
   function bindRun({characterId,conversationId,batchId,runId}={}){
     const ctx=context(characterId,conversationId,false),proof=ctx?.proofs.get(batchId);
-    if(closed||!proof||proof.used||proof.controller.signal.aborted||!validId(runId)||!available(ctx)||proof.runId&&proof.runId!==runId)return false;
+    if(closed||!proof||proof.used||proof.controller.signal.aborted||!validId(runId)||(!proof.hostAdmitted&&!available(ctx))||proof.runId&&proof.runId!==runId)return false;
     proof.runId=runId;return true;
   }
   function delivered({characterId,conversationId,batchId,runId}={}){
@@ -308,5 +318,5 @@ export function createChannelGroupScheduler({getPolicy,isBusy=()=>false,onDirect
     for(const ctx of contexts.values()){counts.idleContexts+=Number(idle(ctx));counts.seenEntries+=ctx.seen.size;counts.maxSeenEntries=Math.max(counts.maxSeenEntries,ctx.seen.size);counts.knownJobs+=ctx.known.size;counts.fullKnownTriggers+=[...ctx.known.values()].filter(full).length;counts.proofs+=ctx.proofs.size;counts.fullProofTriggers+=[...ctx.proofs.values()].filter(proof=>full(proof.job)).length;counts.watchers+=ctx.watchers.size;counts.latestDirect+=ctx.latestDirect.size;counts.requeuedEntries+=ctx.requeued.size;counts.maxRequeuedEntries=Math.max(counts.maxRequeuedEntries,ctx.requeued.size);counts.retiredEntries+=ctx.retired.size;counts.maxRetiredEntries=Math.max(counts.maxRetiredEntries,ctx.retired.size);}
     return counts;
   }
-  return {offer,observe,bindRun,delivered,retireDelivery,requeue,cancel,reconfigure,wake,retention,pending:()=>[...contexts.values()].flatMap(ctx=>[...ctx.direct.values(),...ctx.followup.values(),...(ctx.ambient?[ctx.ambient]:[]),...ctx.ready].map(view)),state:({characterId,conversationId}={})=>characterId&&conversationId?(context(characterId,conversationId,false)?stateFor(context(characterId,conversationId,false)):null):[...contexts.values()].map(stateFor),close(){if(closed)return Promise.allSettled([...tasks]);cancel();closed=true;return Promise.allSettled([pumpPromise,...tasks]);}};
+  return {offer,observe,directReceipt,bindRun,delivered,retireDelivery,requeue,cancel,reconfigure,wake,retention,pending:()=>[...contexts.values()].flatMap(ctx=>[...ctx.direct.values(),...ctx.followup.values(),...(ctx.ambient?[ctx.ambient]:[]),...ctx.ready].map(view)),state:({characterId,conversationId}={},globalPolicy)=>characterId&&conversationId?(context(characterId,conversationId,false)?stateFor(context(characterId,conversationId,false),globalPolicy):null):[...contexts.values()].map(ctx=>stateFor(ctx,globalPolicy)),close(){if(closed)return Promise.allSettled([...tasks]);cancel();closed=true;return Promise.allSettled([pumpPromise,...tasks]);}};
 }

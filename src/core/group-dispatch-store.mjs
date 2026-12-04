@@ -26,10 +26,11 @@ export function createGroupDispatchStore({db,clock=()=>new Date().toISOString()}
   });
   const get=(conversationId,characterId,sourceId)=>db.prepare('SELECT * FROM group_dispatch WHERE conversation_id=? AND character_id=? AND source_id=?').get(conversationId,characterId,sourceId)??null;
   const terminal=new Set(['completed','silent','failed','cancelled','interrupted','skipped']);
-  function admit({conversationId,characterId,sourceId,eligible=true,route='ambient',automatic=true,rootId=null,reason=null,replyLease}) {
+  function admit({conversationId,characterId,sourceId,eligible=true,route='ambient',automatic=true,rootId=null,reason=null,replyLease,promotePendingAmbient=false}) {
     const time=clock();
     const result=db.prepare(`INSERT OR IGNORE INTO group_dispatch(conversation_id,character_id,source_id,state,route,automatic,root_id,reason,reply_lease,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(conversationId,characterId,sourceId,eligible?'pending':'skipped',route,automatic?1:0,rootId,reason,replyLease===undefined?null:JSON.stringify(replyLease),time,time);
-    return {admitted:result.changes===1&&eligible,created:result.changes===1,entry:get(conversationId,characterId,sourceId)};
+    const promoted=eligible&&promotePendingAmbient&&route==='direct'&&result.changes===0&&db.prepare(`UPDATE group_dispatch SET route='direct',updated_at=? WHERE conversation_id=? AND character_id=? AND source_id=? AND route='ambient' AND state='pending' AND run_id IS NULL`).run(time,conversationId,characterId,sourceId).changes===1;
+    return {admitted:eligible&&(result.changes===1||promoted),created:result.changes===1,entry:get(conversationId,characterId,sourceId)};
   }
   /** Only unclaimed sources can join a run; a source already in any run stays consumed. */
   function claim({conversationId,characterId,sourceIds,runId,route}) {

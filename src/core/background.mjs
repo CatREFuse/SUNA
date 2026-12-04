@@ -53,6 +53,16 @@ export function nextRun(expression, { after = new Date(), timeZone = Intl.DateTi
   return null;
 }
 
+/** One-time tasks use an absolute timestamp, never an ambiguous local clock. */
+export function normalizeRunAt(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) fail('一次性任务需要带时区的时间');
+  const [year,month,day]=value.slice(0,10).split('-').map(Number);
+  const local=Date.parse(value.slice(0,10)+'T00:00:00Z'), at=Date.parse(value);
+  if (!Number.isFinite(local)||!Number.isFinite(at)||new Date(local).toISOString().slice(0,10)!==value.slice(0,10)||
+      year<1000||month<1||day<1||Number(value.slice(11,13))>23) fail('一次性任务时间无效');
+  return new Date(at).toISOString();
+}
+
 /**
  * Store ports use root's existing DB, never a parallel persistence layer.
  * listTasks() -> [{id,characterId,conversationId,content,cron,enable,
@@ -63,7 +73,7 @@ export function nextRun(expression, { after = new Date(), timeZone = Intl.DateTi
  * Offline occurrences older than graceMs are explicitly skipped, never replayed
  * as an unbounded backlog. The next future occurrence remains scheduled.
  */
-export function createBackgroundScheduler({ listTasks, saveTask, dispatchTTM, clock = () => new Date().toISOString(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, intervalMs = 1000, graceMs = 60000, logger = () => {} } = {}) {
+export function createBackgroundScheduler({ listTasks, saveTask, dispatchTTM, retireOnce, settleOnce, globalEnabled = () => true, clock = () => new Date().toISOString(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, intervalMs = 1000, graceMs = 60000, logger = () => {} } = {}) {
   for (const [name, port] of Object.entries({ listTasks, saveTask, dispatchTTM })) if (typeof port !== 'function') throw new TypeError(`${name} port is required`);
   let timer, ticking, closed = false, closeTask;
   const controller = new AbortController();
@@ -77,7 +87,34 @@ export function createBackgroundScheduler({ listTasks, saveTask, dispatchTTM, cl
       for (const original of rows) {
         if (closed) break;
         const task = structuredClone(original);
-        if (task.enable === false) continue;
+        if (task.scheduleType === 'once') {
+          // Claim and remove the active task atomically before crossing the
+          // Agent boundary. Historical reservations are never replayed.
+          try {
+            const due = Date.parse(task.runAt);
+            if (!Number.isFinite(due)) throw Object.assign(new Error('一次性任务时间无效'),{code:'INVALID_ARGUMENT'});
+            if (due > now.getTime()) continue;
+            const occurrence = `once:${task.id}:${new Date(due).toISOString()}`;
+            const expired = now.getTime()-due > Math.max(0,graceMs);
+            const status = expired?'expired':task.enable===false||!globalEnabled()?'disabled':'reserved';
+            if (!await retireOnce?.(task,{status,occurrence,retiredAt:at})) continue;
+            if(status!=='reserved'||closed||!globalEnabled()){
+              if(status==='reserved')await settleOnce?.(occurrence,{status:closed?'interrupted':'disabled'});
+              skipped++; continue;
+            }
+            try {
+              await dispatchTTM({characterId:task.characterId,conversationId:task.conversationId,content:task.content,
+                source:{type:'cron',internal:true,cronTaskId:task.id,cronOccurrence:occurrence,dueAt:task.runAt,triggeredAt:at},taskId:occurrence,signal:controller.signal});
+              await settleOnce?.(occurrence,{status:'accepted'});
+              dispatched++; log('cron.queued',{taskId:task.id,occurrence});
+            } catch(cause){
+              await settleOnce?.(occurrence,{status:'failed',code:cause.code??'DISPATCH_FAILED'});
+              log('cron.failed',{taskId:task.id,code:cause.code??'DISPATCH_FAILED'});
+            }
+          }catch(cause){log('cron.invalid',{taskId:task.id,code:cause.code??'INVALID_ARGUMENT'});}
+          continue;
+        }
+        if (task.enable === false || !globalEnabled()) continue;
         try {
           const cron = parseCron(task.cron), zone = task.timezone ?? timeZone;
           if (!task.characterId || !task.conversationId || typeof task.content !== 'string' || !task.content.trim()) throw Object.assign(new Error('定时任务必须保留角色、来源会话和内容'), { code: 'INVALID_ARGUMENT' });
@@ -91,13 +128,15 @@ export function createBackgroundScheduler({ listTasks, saveTask, dispatchTTM, cl
           }
           const occurrence = `cron:${task.id}:${new Date(due).toISOString()}`;
           const advanced = { ...task, next_run_at: next, last_run_at: at, last_event_id: occurrence, error: null };
-          await saveTask(advanced); if (closed) break;
+          if (await saveTask(advanced)===false) continue;
+          if (closed) break;
+          if (!globalEnabled()) continue;
           try {
             await dispatchTTM({ characterId: task.characterId, conversationId: task.conversationId, content: task.content,
-              source: { type: 'cron', internal: true, cronTaskId: task.id, dueAt: task.next_run_at, triggeredAt: at }, taskId: occurrence, signal: controller.signal });
+              source: { type: 'cron', internal: true, cronTaskId: task.id, cronOccurrence:occurrence, dueAt: task.next_run_at, triggeredAt: at }, taskId: occurrence, signal: controller.signal });
             dispatched++; log('cron.queued', { taskId: task.id, occurrence });
           } catch (cause) {
-            await saveTask({ ...advanced, error: { code: cause.code ?? 'DISPATCH_FAILED', message: cause.message }, last_dispatch_status: 'failed' });
+            await saveTask({ ...advanced, error: { code: cause.code ?? 'DISPATCH_FAILED', message: cause.message }, last_dispatch_status: 'failed' },{settleOccurrence:occurrence});
             log('cron.failed', { taskId: task.id, code: cause.code ?? 'DISPATCH_FAILED' });
           }
         } catch (cause) {

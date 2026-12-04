@@ -3,7 +3,7 @@ const encode=bytes=>{let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=St
 /** A request id belongs to one immutable File selection. Never retry a mutating chunk blindly. */
 export function createControlledUploader({request,makeId=()=>String(crypto.randomUUID())}){
  const sessions=new Map();let running=0,closed=false;const queue=[];
- function acquire(signal){signal.throwIfAborted();if(running<2){running++;return Promise.resolve();}if(queue.length>=32)return Promise.reject(Object.assign(Error('待上传附件过多，请稍后重试'),{status:429}));return new Promise((resolve,reject)=>{const item={resolve,reject,signal,abort:()=>{const index=queue.indexOf(item);if(index>=0)queue.splice(index,1);reject(signal.reason??Error('已取消'));}};queue.push(item);signal.addEventListener('abort',item.abort,{once:true});});}
+ function acquire(signal){signal.throwIfAborted();if(running<2){running++;return Promise.resolve();}return new Promise((resolve,reject)=>{const item={resolve,reject,signal,abort:()=>{const index=queue.indexOf(item);if(index>=0)queue.splice(index,1);reject(signal.reason??Error('已取消'));}};queue.push(item);signal.addEventListener('abort',item.abort,{once:true});});}
  function release(){const next=queue.shift();if(next){next.signal.removeEventListener('abort',next.abort);next.resolve();}else running--;}
  async function stage(conversationId,file,signal,key=makeId(),progress=(_value)=>{}){
   if(closed)throw Object.assign(Error('上传已关闭'),{status:410});let session=sessions.get(key);if(!session){session={conversationId,file,requestId:makeId(),uploadId:undefined};sessions.set(key,session);}if(session.file!==file||session.conversationId!==conversationId)throw Error('附件上传身份不一致');

@@ -42,3 +42,15 @@ export function directInputNeedsQuery(input){return !!input&&!['admitted','cance
 
 /** Internal lifecycle phases are silent in chat; only actionable failures remain. */
 export function directInputVisible(input){return validDirectInput(input)&&['failed','unknown','unconsumed'].includes(input.status);}
+
+export function indexDirectInputs(inputs, conversationId) {
+  const byRequest = new Map();
+  const byMessage = new Map();
+  for (const input of inputs) {
+    if (!input || input.conversationId !== conversationId || !validDirectInput(input)) continue;
+    if (!byRequest.has(input.requestId)) byRequest.set(input.requestId, input);
+    if (!byMessage.has(input.messageId)) byMessage.set(input.messageId, input);
+  }
+  return message => message.conversationId !== conversationId ? undefined
+    : message.requestId ? byRequest.get(message.requestId) : byMessage.get(message.id);
+}

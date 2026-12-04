@@ -8,6 +8,8 @@ const emit=defineEmits<{back:[]}>()
 const element=ref<HTMLElement>(),conversations=ref<HTMLElement>(),channels=ref<HTMLElement>(),back=ref<HTMLButtonElement>()
 const visible=ref<Route[]>([props.route])
 let sourceFocus:Element|null=null,media:MediaQueryList|undefined
+const visitedChannels=ref(props.route==='channels')
+watch(()=>props.route,route=>{if(route==='channels')visitedChannels.value=true},{flush:'sync'})
 const panes=()=>({conversations:conversations.value,channels:channels.value})
 function focusActive(){
  const node=props.route==='channels'?back.value:conversations.value?.querySelector<HTMLElement>('[data-channel-entry]')
@@ -30,7 +32,7 @@ defineExpose({element,focusActive})
   <section ref="conversations" class="sidebar-route-pane" data-sidebar-page="conversations" :hidden="!visible.includes('conversations')" :inert="route!=='conversations'" :aria-hidden="route!=='conversations'" aria-label="对话列表"><slot/></section>
   <section ref="channels" class="sidebar-route-pane" data-sidebar-page="channels" :hidden="!visible.includes('channels')" :inert="route!=='channels'" :aria-hidden="route!=='channels'" aria-label="频道列表">
    <header class="sidebar-route-toolbar"><button ref="back" type="button" class="text-button" data-channel-back @click="emit('back')"><Icon name="back" :size="16"/><span>频道</span></button><slot name="channel-actions"/></header>
-   <slot name="channels"/>
+   <slot v-if="visitedChannels" name="channels"/>
   </section>
  </div>
 </template>

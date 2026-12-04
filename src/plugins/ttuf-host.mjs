@@ -71,7 +71,7 @@ export class TtufHost {
   save(id,record){const value=structuredClone({directory:path.basename(record.directory),config:record.config,enabled:record.enabled});return this.persist(state=>({...state,plugins:{...state.plugins,[id]:value}}));}
   view(record){const config={},hasSecrets=[];for(const [key,value] of Object.entries(record.config)){if(record.manifest.configSchema[key]?.type==='secret'){if(value)hasSecrets.push(key);}else config[key]=value;}
     const configSchema=structuredClone(record.manifest.configSchema);for(const field of Object.values(configSchema))if(field.type==='secret')delete field.default;
-    return {id:record.manifest.id,name:record.manifest.name,description:record.manifest.description??'',version:record.manifest.version,kind:'ttuf',ui:record.manifest.ui,status:record.status,configSchema,config,hasSecrets,...(record.error?{error:record.error}:{})};}
+    return {id:record.manifest.id,name:record.manifest.name,description:record.manifest.description??'',version:record.manifest.version,kind:'ttuf',ui:record.manifest.ui,...(record.manifest.petScene?{sceneWindow:true}:{}),status:record.status,configSchema,config,hasSecrets,...(record.error?{error:record.error}:{})};}
   listPlugins(){return [...this.plugins.values()].map(record=>this.view(record));}
   async importPlugin(filename){
     this.assertOpen();const stat=await fs.stat(filename);if(!stat.isFile()||stat.size>8*1024*1024)throw new Error('PLUGIN_ARCHIVE_SIZE');
@@ -81,10 +81,10 @@ export class TtufHost {
       const directory=path.join(this.root,`${manifest.id}-${manifest.version}-${sha256(bytes).slice(0,16)}`),temp=await fs.mkdtemp(path.join(this.root,'.install-'));
       try{for(const [name,buffer] of files){const target=path.join(temp,name);await fs.mkdir(path.dirname(target),{recursive:true,mode:0o700});await fs.writeFile(target,name==='manifest.json'?JSON.stringify(manifest):buffer,{mode:0o600,flag:'wx'});}try{await fs.rename(temp,directory);}catch(error){if(!['EEXIST','ENOTEMPTY'].includes(error.code))throw error;}await this.verify(directory,manifest);}finally{await fs.rm(temp,{recursive:true,force:true});}
       const config=validateTtufConfig(manifest,{},prior?.config??{}),record={manifest,directory,config,enabled:false,status:'stopped',error:null,process:null};
-      await this.save(manifest.id,record);this.plugins.set(manifest.id,record);this.changed();return this.view(record);
+      await this.save(manifest.id,record);this.plugins.set(manifest.id,record);this.changed({type:'plugins.changed',pluginId:record.manifest.id});return this.view(record);
     });
   }
-  configure(id,patch){return this.serialize(id,async()=>{const record=this.record(id);if(record.process)throw new Error('PLUGIN_IN_USE');const config=validateTtufConfig(record.manifest,patch,record.config);await this.save(id,{...record,config});record.config=config;this.changed();return this.view(record);});}
+  configure(id,patch){return this.serialize(id,async()=>{const record=this.record(id);if(record.process)throw new Error('PLUGIN_IN_USE');const config=validateTtufConfig(record.manifest,patch,record.config);await this.save(id,{...record,config});record.config=config;this.changed({type:'plugins.changed',pluginId:record.manifest.id});return this.view(record);});}
   start(id){
     this.assertOpen();this.record(id);const request=new AbortController(),requests=this.startRequests.get(id)??new Set();requests.add(request);this.startRequests.set(id,requests);
     const task=this.serialize(id,()=>this.startRecord(id,true,request.signal));
@@ -98,22 +98,22 @@ export class TtufHost {
     // Finish an atomic state write before handling cancellation: a successful
     // commit must be reflected in memory even if close/stop arrived during IO.
     if(persist)await this.save(id,{...record,enabled:true});record.enabled=true;check();record.status='starting';record.error=null;
-    let child;try{child=this.forkProcess(worker,[],{cwd:record.directory,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:process.env.LANG??'en_US.UTF-8',TZ:process.env.TZ??'UTC'},execArgv:['--max-old-space-size=128'],stdio:['ignore','ignore','ignore','ipc'],serialization:'json'});}catch{record.status='failed';record.error='PLUGIN_PROCESS_FAILED';this.changed();throw new Error(record.error)}
-    const live={child,controller:new AbortController(),calls:new Map(),stopping:false,starting:true,exit:null};record.process=live;this.changed();
+    let child;try{child=this.forkProcess(worker,[],{cwd:record.directory,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:process.env.LANG??'en_US.UTF-8',TZ:process.env.TZ??'UTC'},execArgv:['--max-old-space-size=128'],stdio:['ignore','ignore','ignore','ipc'],serialization:'json'});}catch{record.status='failed';record.error='PLUGIN_PROCESS_FAILED';this.changed({type:'plugins.changed',pluginId:record.manifest.id});throw new Error(record.error)}
+    const live={child,controller:new AbortController(),calls:new Map(),stopping:false,starting:true,exit:null};record.process=live;this.changed({type:'plugins.changed',pluginId:record.manifest.id});
     live.exit=new Promise(resolve=>child.once('close',resolve));
     let ready,failed;const startup=new Promise((resolve,reject)=>{ready=resolve;failed=reject;});const timer=setTimeout(()=>failed(new Error('PLUGIN_START_TIMEOUT')),10000);live.cancelStartup=()=>{if(live.starting){live.controller.abort();failed(stopped())}};
     signal.addEventListener('abort',live.cancelStartup,{once:true});if(signal.aborted)live.cancelStartup();
     child.on('error',()=>failed(new Error('PLUGIN_PROCESS_FAILED')));
     child.on('message',message=>{
       if(record.process!==live||live.stopping||signal.aborted||this.closing)return;
-      if(message?.type==='ready'){record.status='running';ready();this.changed();}
+      if(message?.type==='ready'){record.status='running';ready();this.changed({type:'plugins.changed',pluginId:record.manifest.id});}
       else if(message?.type==='failed'){record.error='PLUGIN_EXECUTION_FAILED';failed(new Error(record.error));void this.stopRecord(record,false,'failed');}
       else if(message?.type==='call')void this.handleCall(record,live,message);
       else if(message?.type==='log'){// Never persist arbitrary plugin data or config values.
         this.log('plugin.event',{pluginId:id});
       }
     });
-    child.once('close',()=>{clearTimeout(timer);live.controller.abort();if(record.process===live){record.process=null;if(!live.stopping){record.status='failed';record.error='PLUGIN_PROCESS_EXITED';failed(new Error(record.error));}this.changed();}});
+    child.once('close',()=>{clearTimeout(timer);live.controller.abort();if(record.process===live){record.process=null;if(!live.stopping){record.status='failed';record.error='PLUGIN_PROCESS_EXITED';failed(new Error(record.error));}this.changed({type:'plugins.changed',pluginId:record.manifest.id});}});
     try{child.send({type:'start',entry:path.join(record.directory,record.manifest.entry),config},error=>{if(error)failed(new Error('PLUGIN_PROCESS_FAILED'));});}catch{failed(new Error('PLUGIN_PROCESS_FAILED'))}
     try{await startup;check();return this.view(record);}catch(error){await this.stopRecord(record,false,'failed');record.error=code(error);throw new Error(record.error);}finally{live.starting=false;signal.removeEventListener('abort',live.cancelStartup);clearTimeout(timer);}
   }
@@ -131,10 +131,10 @@ export class TtufHost {
   }
   stop(id){this.assertOpen();this.record(id);this.cancelStarts(id);return this.serialize(id,async()=>{const record=this.record(id);await this.save(id,{...record,enabled:false});record.enabled=false;await this.stopRecord(record);return this.view(record);});}
   async stopRecord(record,_unused=false,status='stopped'){
-    const live=record.process;if(!live){record.status=status;this.changed();return;}
+    const live=record.process;if(!live){record.status=status;this.changed({type:'plugins.changed',pluginId:record.manifest.id});return;}
     if(live.stopPromise)return live.stopPromise;
-    live.stopping=true;live.controller.abort();record.status='stopping';this.changed();
-    live.stopPromise=(async()=>{if(live.child.connected)try{live.child.send({type:'stop'},()=>{})}catch{}const kill=setTimeout(()=>{try{live.child.kill('SIGKILL')}catch{}},1500);await live.exit;clearTimeout(kill);if(record.process===live)record.process=null;record.status=status;this.changed();})();
+    live.stopping=true;live.controller.abort();record.status='stopping';this.changed({type:'plugins.changed',pluginId:record.manifest.id});
+    live.stopPromise=(async()=>{if(live.child.connected)try{live.child.send({type:'stop'},()=>{})}catch{}const kill=setTimeout(()=>{try{live.child.kill('SIGKILL')}catch{}},1500);await live.exit;clearTimeout(kill);if(record.process===live)record.process=null;record.status=status;this.changed({type:'plugins.changed',pluginId:record.manifest.id});})();
     return live.stopPromise;
   }
   async resume(){for(const [id,record] of this.plugins)if(record.enabled)try{await this.start(id);}catch(error){this.log('plugin.start.failed',{pluginId:id,code:code(error)});}}

@@ -89,11 +89,20 @@ export async function prepareMessageImageAccess({messages,protectedMessageIds=[]
   try {
     check();
     if(current.length&&!supported)throw Object.assign(new Error('当前模型不支持本轮图片输入'),{code:'model.images.unsupported'});
-    if(current.length>effective.count)fail('MESSAGE_IMAGES_TOO_LARGE');
-    for(const [index,ref]of current.entries())await accept(ref,current.length-index);
+    for(const [index,ref] of current.entries()){
+      try{
+        if(loaded.length>=effective.count)fail('MESSAGE_IMAGES_TOO_LARGE');
+        await accept(ref,Math.min(current.length-index,effective.count-loaded.length));
+      }catch(error){
+        check();
+        const refId=options.readableRef?.(ref.message.id,ref.index);
+        if(!refId||!['MESSAGE_IMAGES_TOO_LARGE','MESSAGE_IMAGE_RESOURCE_LIMIT'].includes(error.code))throw error;
+        ref.message.blocks[ref.index]={type:'text',text:'图片可按需读取：'+refId};
+      }
+    }
     let acceptedHistory=0;
     for(const ref of [...history].reverse()){
-      if(!supported||loaded.length>=effective.count||acceptedHistory>=historyCount){omit(ref.message,ref.index);continue;}
+      if(options.readableRef?.(ref.message.id,ref.index)||!supported||loaded.length>=effective.count||acceptedHistory>=historyCount){omit(ref.message,ref.index);continue;}
       try{await accept(ref);acceptedHistory++;}catch(error){check();if(!['MESSAGE_IMAGE_UNAVAILABLE','MESSAGE_IMAGES_TOO_LARGE','MESSAGE_IMAGE_RESOURCE_LIMIT','MESSAGE_IMAGE_PROCESSING_TIMEOUT','MESSAGE_IMAGE_PROCESSING_FAILED','MESSAGE_IMAGE_PROCESSING_UNAVAILABLE','MESSAGE_IMAGE_PROCESSING_BUSY'].includes(error.code))throw error;omit(ref.message,ref.index);}
     }
     loaded.sort((a,b)=>a.sequence-b.sequence||a.blockIndex-b.blockIndex);

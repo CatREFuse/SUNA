@@ -1,5 +1,5 @@
 /* Imported with Vue scoped styles; retain keyboard-only focus appearance. */
-@import './control-tokens.css';
+@import './grok-controls.css';
 summary{list-style:none}summary::-webkit-details-marker{display:none}
 .disclosure-arrow{display:inline-block;vertical-align:middle;margin-left:8px;transition:transform 120ms ease}
 details[open]>summary>.disclosure-arrow{transform:rotate(180deg)}

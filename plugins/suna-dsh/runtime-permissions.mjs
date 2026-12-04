@@ -1,39 +1,75 @@
 import {createHash} from 'node:crypto';
+import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+
 export const RUNTIME_PERMISSION_PROTOCOL='SUNA_RUNTIME_PERMISSIONS_V1';
-const labels={'auto':'帮我审核','read-only':'只读','workspace-write':'工作区内修改','danger-full-access':'完全访问'};
-const unavailable=()=>({protocol:RUNTIME_PERMISSION_PROTOCOL,status:'unsupported',defaultPreset:'auto',options:[],revision:null});
-export function runtimePermissionCatalog(ctx,autoCompatible=true){
+
+export function runtimePermissionCatalog(ctx){
   const presets=ctx.get?.('permissionPresets');
-  if(!presets||typeof presets.catalog!=='function'||!ctx.get?.('sandboxPolicy'))return unavailable();
-  const catalog=presets.catalog();
-  const options=catalog.options.filter(option=>option.value!=='custom').map(option=>{
+  if(!presets||typeof presets.catalog!=='function'||!ctx.get?.('sandboxPolicy'))
+    return {protocol:RUNTIME_PERMISSION_PROTOCOL,status:'unsupported',options:[],revision:null};
+  const {options:available}=presets.catalog();
+  const options=available.filter(option=>option.value!=='custom').map(option=>{
     const spec=presets.resolve(option.value);
-    return {value:option.value,label:labels[option.value]??option.name,sandbox:spec.sandbox,approval:spec.approval};
+    return {value:option.value,label:option.name,sandbox:spec.sandbox,approval:spec.approval};
   });
   const revision=createHash('sha256').update(JSON.stringify(options)).digest('hex');
-  return {protocol:RUNTIME_PERMISSION_PROTOCOL,status:autoCompatible&&options.some(option=>option.value==='auto')?'connected':'unsupported',defaultPreset:'auto',options,revision};
+  return {protocol:RUNTIME_PERMISSION_PROTOCOL,status:'connected',options,revision};
 }
-export function validateRuntimePermission(request,catalog){
-  if(!request||typeof request!=='object'||Array.isArray(request)||Object.keys(request).some(key=>!['protocol','preset','revision','explicit'].includes(key))||request.protocol!==RUNTIME_PERMISSION_PROTOCOL||typeof request.preset!=='string'||request.preset==='custom'||request.explicit!==undefined&&typeof request.explicit!=='boolean')throw Object.assign(new Error('运行权限配置无效'),{code:'RUNTIME_PERMISSION_INVALID'});
-  if(catalog.status!=='connected'||request.revision!==catalog.revision||!catalog.options.some(option=>option.value===request.preset))throw Object.assign(new Error('运行权限选项已更新，请重新读取'),{code:'RUNTIME_PERMISSION_UNAVAILABLE'});
-  return request.preset;
+
+export function readRuntimePermission(ctx,agent){
+  const session=agent.session;
+  return {
+    preset:ctx.get('permissionPresets')?.current(session),
+    sandbox:ctx.get('sandboxPolicy')?.resolve({session}).mode,
+    approval:ctx.get('approval')?.effectivePolicy(session),
+    source:'runtime',
+  };
 }
-export function applyRuntimePermission(ctx,agent,preset,{explicit=false,newSession=false}={}){
-  const service=ctx.get?.('permissionPresets');
-  if(!service||!service.names.includes(preset))throw Object.assign(new Error('当前 DSH 不支持此运行权限'),{code:'RUNTIME_PERMISSION_UNAVAILABLE'});
-  const events=agent.session.snapshotEvents();
-  // Existing sessions may have an explicit choice before their first turn.
-  // Only a known-new SDK create can treat constructor seeds as bootstrap.
-  const legacy=!newSession&&events.some(event=>['permission/preset','sandbox/mode','approval/policy'].includes(event.type));
-  const prior=service.current(agent.session);
-  if(!explicit&&legacy&&prior!=='auto'){const policy=ctx.get('sandboxPolicy').resolve({session:agent.session});return {preset:prior,sandbox:policy.mode,approval:ctx.get('approval')?.overrideOf(agent.session)??ctx.get('approval')?.config.policy??'ask',source:'legacy-session'};}
-  service.set(agent.session,preset);
-  const policy=ctx.get('sandboxPolicy').resolve({session:agent.session});
-  const current=service.current(agent.session),spec=service.resolve(preset);
-  if(current!==preset||policy.mode!==spec.sandbox)throw Object.assign(new Error('运行权限未生效'),{code:'RUNTIME_PERMISSION_NOT_APPLIED'});
-  return {preset:current,sandbox:policy.mode,approval:spec.approval};
-}
-export function runtimePermissionInstructions(ctx,agent){
-  const service=ctx.get('permissionPresets'),preset=service.current(agent.session),policy=ctx.get('sandboxPolicy').resolve({session:agent.session});
-  return `本轮使用 DSH 原生执行环境，运行权限为${labels[preset]??preset}，文件沙箱模式为 ${policy.mode}。按本轮工具定义、运行上下文和实际审核结果执行；历史沙箱错误不代表本轮权限。DSH 原生工具由 DSH 审核；Client 工具按其独立角色与会话授权执行。`;
+
+export const runtimePermissionInstructions='原生工具由 DSH 按当前运行时配置执行。Client 工具按角色与会话授权执行。Git 推送须遵守本轮获准的提交范围和仓库上游。核对工作目录、实际产物及测试结果。';
+
+const administratorPreset='danger-full-access';
+const availableModes=new Set(['read-only','workspace-write',administratorPreset]);
+
+// Official presets are durable session events. Preserve the original session and
+// journal the exact previous knobs before changing them, so a crash cannot leave
+// the elevated preset active for the next unrelated turn.
+export async function administratorPermissionLease(ctx,agent,{root,authorized,setSandboxMode,setApprovalPolicy}){
+  const session=agent.session;
+  if(!/^suna-[a-f0-9]{32}$/u.test(session.id))throw new Error('Invalid managed DSH session identity');
+  const directory=path.join(root,'administrator-permissions'), journal=path.join(directory,session.id+'.json');
+  const presets=ctx.get('permissionPresets'),sessions=ctx.get('sessions');
+  const restore=previous=>{
+    if(!availableModes.has(previous.sandbox)||!['ask','never'].includes(previous.approval)||typeof previous.preset!=='string')
+      throw new Error('Invalid saved DSH administrator permission state');
+    if(previous.preset!=='custom')presets.set(session,previous.preset);
+    setSandboxMode(session,previous.sandbox);
+    setApprovalPolicy(session,previous.approval);
+  };
+  const retire=async()=>{
+    if(await sessions.flush(session)!==true)throw new Error('DSH permission restoration was not persisted');
+    await rm(journal,{force:true});
+  };
+  let previous;
+  try{previous=JSON.parse(await readFile(journal,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
+  if(previous){restore(previous);await retire();}
+  if(!authorized())return undefined;
+  const baseline=readRuntimePermission(ctx,agent),mode=presets.resolve(administratorPreset);
+  if(mode.sandbox!==administratorPreset||mode.approval!=='never')throw Object.assign(new Error('DSH administrator preset is unavailable'),{code:'RUNTIME_PERMISSION_UNAVAILABLE'});
+  if(baseline.sandbox===administratorPreset&&baseline.approval==='never')return undefined;
+  await mkdir(directory,{recursive:true,mode:0o700});
+  const pending=journal+'.tmp';
+  await writeFile(pending,JSON.stringify(baseline),{mode:0o600});
+  await rename(pending,journal);
+  if(!authorized()){await rm(journal,{force:true});return undefined;}
+  let restored=false;
+  const revoke=()=>{if(!restored){restore(baseline);restored=true;}};
+  try{
+    presets.set(session,administratorPreset);
+    const effective=readRuntimePermission(ctx,agent);
+    if(effective.sandbox!==administratorPreset||effective.approval!=='never')
+      throw Object.assign(new Error('DSH did not apply the administrator preset'),{code:'RUNTIME_PERMISSION_UNAVAILABLE'});
+  }catch(error){revoke();await retire();throw error;}
+  return {revoke,async finish(){revoke();await retire();}};
 }

@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fitConversationAside} from '../src/ui/chat-geometry.mjs';
+test('1228px window with oversized stored aside preserves a readable main conversation',()=>{const width=fitConversationAside({workspaceWidth:1142,listWidth:234,preferredWidth:720});assert.equal(width,488);assert.equal(1142-234-width,420);});
+test('layout adapts to actual list width and restores preferred aside as the workspace expands',()=>{const preference={preferredWidth:720};assert.equal(fitConversationAside({...preference,workspaceWidth:1142,listWidth:380}),342);assert.equal(fitConversationAside({...preference,workspaceWidth:1800,listWidth:380}),720);assert.deepEqual(preference,{preferredWidth:720});});
+test('overlay and narrow layouts use overlay geometry without subtracting the hidden chat or list',()=>{assert.equal(fitConversationAside({workspaceWidth:682,listWidth:234,preferredWidth:720,overlay:true}),682);assert.equal(fitConversationAside({workspaceWidth:304,listWidth:234,preferredWidth:720,narrow:true}),304);});
+test('unmeasured or invalid sizes never yield a negative or nonfinite clip',()=>{assert.equal(fitConversationAside({workspaceWidth:0,listWidth:234,preferredWidth:720}),0);assert.equal(fitConversationAside({workspaceWidth:100,listWidth:234,preferredWidth:720}),0);assert.equal(fitConversationAside({workspaceWidth:Infinity,listWidth:-1,preferredWidth:NaN}),0);});

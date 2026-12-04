@@ -24,22 +24,21 @@ export function createChannelAvatars({fetch:fetchImpl=globalThis.fetch}={}){
 
 const qqId=value=>typeof value==='string'&&/^\d{5,20}$/.test(value);
 /** Resolve only identities already attached to a stored QQ group message. */
-export function channelMessageAvatarResolver(snapshot){
- const conversations=new Map(snapshot.conversations.map(item=>[item.id,item])),messages=new Map(snapshot.messages.map(item=>[item.id,item])),characters=new Map(snapshot.characters.map(item=>[item.id,item]));
- return (conversationId,messageId)=>{
- const conversation=conversations.get(conversationId);
+export function storedChannelMessageAvatarId(conversation,message,getCharacter){
  if(!conversation||conversation.channel!=='onebot'||conversation.kind!=='group'||conversation.channelTarget?.platform!=='qq')return null;
- const message=messages.get(messageId);
- if(message?.conversationId!==conversationId||!message?.sender)return null;
+ if(message?.conversationId!==conversation.id||!message.sender)return null;
  if(message.sender.type==='human')return qqId(message.sender.id)?message.sender.id:null;
- if(message.sender.type!=='character')return null;
- const character=characters.get(message.sender.id);
- if(!character||!conversation.participantIds?.includes(character.id))return null;
+ if(message.sender.type!=='character'||!conversation.participantIds?.includes(message.sender.id))return null;
+ const character=getCharacter(message.sender.id);
+ if(!character)return null;
  const accounts=(character.accounts??[]).filter(item=>item.channel==='onebot'&&item.platform==='qq'&&qqId(item.userId));
  const current=accounts.find(item=>item.accountId===conversation.channelTarget.accountId);
  if(current)return current.userId;
  const ids=[...new Set(accounts.map(item=>item.userId))];return ids.length===1?ids[0]:null;
- };
+}
+export function channelMessageAvatarResolver(snapshot){
+ const conversations=new Map(snapshot.conversations.map(item=>[item.id,item])),messages=new Map(snapshot.messages.map(item=>[item.id,item])),characters=new Map(snapshot.characters.map(item=>[item.id,item]));
+ return (conversationId,messageId)=>storedChannelMessageAvatarId(conversations.get(conversationId),messages.get(messageId),id=>characters.get(id));
 }
 export function channelMessageAvatarId(snapshot,conversationId,messageId){return channelMessageAvatarResolver(snapshot)(conversationId,messageId);}
 export function channelMessageAvatarUrl(conversationId,messageId){

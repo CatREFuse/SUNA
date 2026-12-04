@@ -1,0 +1,2 @@
+// Test-only ephemeral Host client; connection is passed by IPC and never printed.
+process.on('message',async({connection,request})=>{try{const response=await fetch(new URL('/runs',connection.endpoint),{method:'POST',headers:{authorization:'Bearer '+connection.token,'content-type':'application/json'},body:JSON.stringify(request)});const body=await response.json();process.send?.({ok:response.ok,id:body.id});}catch{process.send?.({ok:false});}});

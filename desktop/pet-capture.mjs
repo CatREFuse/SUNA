@@ -9,11 +9,13 @@ export function createPetCaptureHost({ rendererUrl, readCharacter, existingPet, 
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function capture({ characterId, pet }, signal) {
     check(signal);
-    if (typeof characterId !== 'string' || !characterId || characterId.length > 200 || !['frames', 'live2d', 'vrm'].includes(pet?.type) || typeof pet.url !== 'string' || !pet.url.startsWith('/assets-local/')) fail('SELFIE_UNAVAILABLE', '当前角色没有可用的本地形象');
+    if (typeof characterId !== 'string' || !characterId || characterId.length > 200 || !['glb', 'frames', 'live2d', 'vrm'].includes(pet?.type) || typeof pet.url !== 'string' || !pet.url.startsWith('/assets-local/')) fail('SELFIE_UNAVAILABLE', '当前角色没有可用的本地形象');
     const identity = petIdentity(pet);
     const verify = async () => { check(signal); const current = await readCharacter(characterId); if (!current?.pet || petIdentity(current.pet) !== identity) fail('SELFIE_ASSET_CHANGED', '角色当前形象已改变，请重新获取'); };
     await verify();
-    const existing = existingPet(characterId); let window = existing?.isDestroyed() ? undefined : existing, owned = false;
+    const candidate = existingPet(characterId);
+    const location = candidate && !candidate.isDestroyed() ? new URL(candidate.webContents.getURL() || 'about:blank') : null;
+    const existing = location?.origin===new URL(rendererUrl()).origin && location.searchParams.has('pet') && location.searchParams.get('character')===characterId && !location.searchParams.has('scene') && !location.searchParams.has('window') ? candidate : null; let window = existing?.isDestroyed() ? undefined : existing, owned = false;
     const abort = () => { if (owned && window && !window.isDestroyed()) window.destroy(); };
     signal?.addEventListener('abort', abort, { once: true });
     try {
@@ -34,7 +36,7 @@ export function createPetCaptureHost({ rendererUrl, readCharacter, existingPet, 
       }
       check(signal);
       const result = await window.webContents.executeJavaScript('window.__sandbookCapturePet()');
-      if (result?.source?.characterId !== characterId || result.source.assetIdentity !== identity || result.source.assetUrl !== pet.url || result.source.assetType !== pet.type) fail('SELFIE_SOURCE_MISMATCH', '角色截图来源与当前形象不一致');
+      if (result?.source?.scope !== 'character' || result.source.sceneId || result.source.characterId !== characterId || result.source.assetIdentity !== identity || result.source.assetUrl !== pet.url || result.source.assetType !== pet.type) fail('SELFIE_SOURCE_MISMATCH', '角色截图来源与当前形象不一致');
       if (result.mime !== 'image/png' || typeof result.data !== 'string' || result.data.length > Math.ceil(MAX_CAPTURE_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(result.data)) fail('SELFIE_CAPTURE_INVALID', '角色截图数据无效');
       const bytes = Buffer.from(result.data, 'base64'), image = nativeImage.createFromBuffer(bytes), size = image.getSize();
       if (!bytes.length || bytes.length > MAX_CAPTURE_BYTES || bytes.toString('base64') !== result.data || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) || image.isEmpty() || size.width !== result.width || size.height !== result.height || Math.max(size.width, size.height) > MAX_CAPTURE_SIDE) fail('SELFIE_CAPTURE_INVALID', '角色截图尺寸或格式无效');

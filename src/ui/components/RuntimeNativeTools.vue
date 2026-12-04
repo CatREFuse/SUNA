@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {isWebFetchTool} from '../../core/tool-permissions.mjs'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import type {RuntimeStatus,RuntimeNativeTool,RuntimeNativeToolsState,RuntimeNativeToolsChange} from '../types'
 import {request} from '../api'
@@ -12,7 +13,9 @@ const pending=computed(()=>loading.value||Boolean(saving.value))
 const nativeWrite=()=> (window.sandbook as unknown as {setRuntimeNativeTools?:(change:RuntimeNativeToolsChange)=>Promise<RuntimeNativeToolsState>}|undefined)?.setRuntimeNativeTools
 const writable=computed(()=>Boolean(nativeWrite()))
 const connected=computed(()=>state.value?.status==='connected'&&props.runtime.ok)
-const tools=computed(()=>{const text=query.value.trim().toLocaleLowerCase();return (state.value?.tools??[]).filter(tool=>!text||`${tool.name} ${tool.description}`.toLocaleLowerCase().includes(text))})
+const catalogTools=computed(()=>(state.value?.tools??[]).filter(tool=>!isWebFetchTool(tool.name)||
+  tool.name==='web_fetch'&&connected.value&&tool.registered&&tool.available))
+const tools=computed(()=>{const text=query.value.trim().toLocaleLowerCase();return catalogTools.value.filter(tool=>!text||`${tool.name} ${tool.description}`.toLocaleLowerCase().includes(text))})
 const statusLabel=computed(()=>!state.value?(loading.value?'读取中…':'尚未读取'):state.value.status==='connected'?'':state.value.status==='disconnected'?'DSH 未连接':state.value.status==='unsupported'?'当前 DSH 不支持原生工具管理':'工具目录不可用')
 function binding(value:RuntimeNativeToolsState){return JSON.stringify([value.targetId,value.generation,value.catalogRevision])}
 function runtimeIdentity(){return JSON.stringify([props.runtime.mode,props.runtime.status,props.runtime.ok,props.runtime.version])}
@@ -25,6 +28,7 @@ const reasonLabels:Record<string,string>={
  'native.pwsh_backend_unavailable':'当前运行环境不支持 PowerShell 命令。',
  'native.pty_backend_unavailable':'当前运行环境不支持交互式终端。',
  'native.background_jobs_unavailable':'当前运行环境不支持后台任务。',
+ 'native.web_fetch_backend_unavailable':'当前运行环境不支持网页抓取。',
  'native.network_backend_unavailable':'当前运行环境不支持此工具的网络访问。',
  'native.scheduler_backend_unavailable':'当前运行环境不支持此工具的定时任务。',
  'native.session_access_backend_unavailable':'当前运行环境不支持此工具的会话访问。',
@@ -76,10 +80,10 @@ onBeforeUnmount(()=>{disposed=true;invalidate()})
   <p v-if="statusLabel" class="native-tools-note" role="status">{{statusLabel}}</p>
   <template v-if="state">
    <p v-if="!writable" class="native-tools-note">请在桌面设置窗口修改工具开关。</p>
-   <div v-if="state.tools.length" class="native-tools-search"><Icon name="search" :size="16"/><input v-model="query" type="search" aria-label="搜索 Core Tools" placeholder="搜索工具"/></div>
+   <div v-if="catalogTools.length" class="native-tools-search"><Icon name="search" :size="16"/><input v-model="query" type="search" aria-label="搜索 Core Tools" placeholder="搜索工具"/></div>
    <ul class="native-tools-list"><li v-for="tool in tools" :key="tool.id" class="native-tool-row"><div class="native-tool-copy"><div class="native-tool-title"><Icon :name="'tool:'+tool.name" :size="17"/><span>{{tool.name}}</span><span class="native-tool-status" role="status">{{saving===tool.id?'保存中…':toolStatus(tool)}}</span></div><p v-if="tool.description" class="native-tool-description">{{tool.description}}</p><p v-if="tool.reason" class="native-tool-reason">{{toolReason(tool.reason)}}</p><details v-if="developer&&tool.reason" class="native-tool-details"><summary>开发者详情</summary><code>{{tool.reason}}</code></details></div><ToggleSwitch :model-value="tool.configuredEnabled" :aria-label="`启用 ${tool.name}`" :disabled="!canChange(tool)" @update:model-value="change(tool,$event)"/></li></ul>
-   <p v-if="state.status==='connected'&&!state.tools.length" class="native-tools-note" role="status">当前 DSH 没有注册原生工具。</p><p v-else-if="state.tools.length&&!tools.length" class="native-tools-note" role="status">没有匹配的工具。</p>
-   <p v-if="state.tools.length" class="native-tools-note native-tools-policy">启用后，仍按角色、频道账号和会话权限执行。</p>
+   <p v-if="state.status==='connected'&&!catalogTools.length" class="native-tools-note" role="status">当前 DSH 没有注册原生工具。</p><p v-else-if="catalogTools.length&&!tools.length" class="native-tools-note" role="status">没有匹配的工具。</p>
+   <p v-if="catalogTools.length" class="native-tools-note native-tools-policy">启用后，仍按角色、频道账号和会话权限执行。</p>
   </template>
  </section>
 </template>

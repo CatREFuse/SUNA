@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {grokIcons} from '../grok-icons'
 import {Box} from '@boxicons/vue/Box'
 import {GripVertical} from '@lucide/vue'
 import {Openai} from '@boxicons/vue/Openai'
@@ -42,6 +43,7 @@ import {Menu} from '@boxicons/vue/Menu'
 import {File} from '@boxicons/vue/File'
 import {Eye} from '@boxicons/vue/Eye'
 import {ArrowRight} from '@boxicons/vue/ArrowRight'
+import {ArrowRightStroke} from '@boxicons/vue/ArrowRightStroke'
 import {AlertTriangle as TriangleAlert} from '@boxicons/vue/AlertTriangle'
 import {Code} from '@boxicons/vue/Code'
 import {Globe} from '@boxicons/vue/Globe'
@@ -55,6 +57,7 @@ import {Workflow} from '@boxicons/vue/Workflow'
 import {Chip as Cpu} from '@boxicons/vue/Chip'
 import {Brain} from '@boxicons/vue/Brain'
 import {Waveform as AudioLines} from '@boxicons/vue/Waveform'
+import {Microphone} from '@boxicons/vue/Microphone'
 import {Key as KeyRound} from '@boxicons/vue/Key'
 import {Server} from '@boxicons/vue/Server'
 import {Save} from '@boxicons/vue/Save'
@@ -73,12 +76,14 @@ import {Flask as FlaskConical} from '@boxicons/vue/Flask'
 import {List} from '@boxicons/vue/List'
 import {Slider as SlidersHorizontal} from '@boxicons/vue/Slider'
 withDefaults(defineProps<{name:string;size?:number;stateful?:boolean}>(),{size:20})
-const icons:Record<string,Component>={'grip-vertical':GripVertical,smile:Smile,book:BookOpen,chat:MessageCircle,channels:MessagesSquare,plugin:Puzzle,people:Users,pen:Pencil,plug:Plug,settings:Settings,plus:Plus,close:X,send:ArrowUp,chevron:ChevronRight,down:ChevronDown,back:ChevronLeft,search:Search,sun:Sun,moon:Moon,monitor:Monitor,terminal:Terminal,download:Download,upload:Upload,refresh:RefreshCw,more:Ellipsis,check:Check,stop:Square,play:Play,pet:PawPrint,copy:Copy,history:History,menu:Menu,file:File,eye:Eye,arrow:ArrowRight,warning:TriangleAlert,code:Code,globe:Globe,browser:Globe,panel:PanelRight,person:User,image:Image,'more-vertical':EllipsisVertical,tool:Wrench,worker:Workflow,model:Cpu,brain:Brain,voice:AudioLines,key:KeyRound,provider:Server,save:Save,delete:Trash2,reset:RotateCcw,'move-up':ArrowUp,'move-down':ArrowDown,authorize:LogIn,disconnect:Unplug,external:ExternalLink,shield:ShieldCheck,qr:QrCode,schema:Braces,folder:FolderOpen,library:Library,test:FlaskConical,list:List,sliders:SlidersHorizontal,identity:User,reply:SlidersHorizontal,background:History,memories:BookOpen,dreams:Moon,emojis:Smile,knowledge:Library,tools:Wrench,appearance:PawPrint,node:Workflow,box:Box,'brand:openai':Openai,'brand:deepseek':Deepseek,'brand:anthropic':Anthropic,'brand:google':Google,'brand:qq':Qq,'brand:wechat':Wechat}
+const icons:Record<string,Component>={'grip-vertical':GripVertical,smile:Smile,book:BookOpen,chat:MessageCircle,channels:MessagesSquare,plugin:Puzzle,people:Users,pen:Pencil,plug:Plug,settings:Settings,plus:Plus,close:X,send:ArrowUp,chevron:ChevronRight,down:ChevronDown,back:ChevronLeft,search:Search,sun:Sun,moon:Moon,monitor:Monitor,terminal:Terminal,download:Download,upload:Upload,refresh:RefreshCw,more:Ellipsis,check:Check,stop:Square,play:Play,pet:PawPrint,copy:Copy,history:History,menu:Menu,file:File,eye:Eye,arrow:ArrowRight,'arrow-right-stroke':ArrowRightStroke,warning:TriangleAlert,code:Code,globe:Globe,browser:Globe,panel:PanelRight,person:User,image:Image,'more-vertical':EllipsisVertical,tool:Wrench,worker:Workflow,model:Cpu,brain:Brain,voice:AudioLines,microphone:Microphone,key:KeyRound,provider:Server,save:Save,delete:Trash2,reset:RotateCcw,'move-up':ArrowUp,'move-down':ArrowDown,authorize:LogIn,disconnect:Unplug,external:ExternalLink,shield:ShieldCheck,qr:QrCode,schema:Braces,folder:FolderOpen,library:Library,test:FlaskConical,list:List,sliders:SlidersHorizontal,identity:User,reply:SlidersHorizontal,background:History,memories:BookOpen,dreams:Moon,emojis:Smile,knowledge:Library,tools:Wrench,appearance:PawPrint,node:Workflow,box:Box,'brand:openai':Openai,'brand:deepseek':Deepseek,'brand:anthropic':Anthropic,'brand:google':Google,'brand:qq':Qq,'brand:wechat':Wechat}
 const toolIcons:Record<string,string>={send_message:'chat',no_reply:'stop',add_work_memory:'book',recall_memory:'search',update_emotion:'brain',interact:'people',read_file:'file',write_file:'pen',edit_file:'pen',execute:'terminal',bash:'terminal',web_search:'globe',fetch_url:'globe',get_selfie:'person',create_image:'image',screen_capture:'monitor',get_screenshot:'monitor',sleep:'history',cron:'history',websearch:'globe',screenshot:'monitor',interact_env:'people',image_gen:'image',webfetch:'globe'}
-const workerIcons:Record<string,string>={emotion_update:'brain',env_update:'globe',work_memory_convolution:'history',memory_dream:'book',persona_dream:'person',dream:'moon',diary:'book',speech:'voice',tone:'voice',associate_memory:'brain'}
+const workerIcons:Record<string,string>={emotion_update:'brain',env_update:'globe',work_memory_convolution:'history',person_profile_compression:'person',memory_dream:'book',persona_dream:'person',dream:'moon',diary:'book',speech:'voice',tone:'voice',associate_memory:'brain'}
+const grokAliases:Record<string,string>={send:'arrowUp','move-up':'arrowUp','move-down':'arrowDown',plugin:'apps',pen:'edit',delete:'trash',appearance:'apps',update:'update'}
+function grokName(name:string){return grokAliases[name]??name}
 function resolveIcon(name:string){const key=name.startsWith('tool:')?toolIcons[name.slice(5)]??'tool':name.startsWith('worker:')?workerIcons[name.slice(7)]??'worker':name.startsWith('node:')?'node':name;return icons[key]??CircleHelp}
 </script>
-<template><component :is="resolveIcon(name)" class="ui-icon" :width="size" :height="size" aria-hidden="true" focusable="false"/></template>
+<template><svg v-if="grokIcons[grokName(name)]" class="ui-icon" :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" v-html="grokIcons[grokName(name)]"/><component v-else :is="resolveIcon(name)" class="ui-icon" :width="size" :height="size" aria-hidden="true" focusable="false"/></template>
 <style scoped>
 .ui-icon{flex-shrink:0;color:inherit;pointer-events:none}
 </style>

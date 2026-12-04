@@ -1,3 +1,4 @@
+import {normalizeWorkMemoryEntry,workMemoryFields,workMemorySourceChannel} from './work-memory-entry.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {matchesToolSchema} from '../plugins/tool-package.mjs';
 import {LOCAL_ROLE_TOOLS,LOCAL_ROLE_CAPABILITIES,LOCAL_ROLE_DEFAULT_LIMITS,LOCAL_ROLE_DISCOVERY_TOOL} from './local-role-schema.mjs';
@@ -58,7 +59,7 @@ export function createLocalRoleService({read,list,put,remove,transaction,createC
    let avatar;
    if(name==='suna_self'&&args.avatarRef!==undefined){check();const resolve=avatarResolver??resolveAvatar;if(typeof resolve!=='function')fail('LOCAL_ROLE_AVATAR_UNAVAILABLE','本轮没有可用头像素材');avatar=await resolve({characterId,conversationId,runId,ref:args.avatarRef,signal});check();if(typeof avatar?.url!=='string'||!/^\/media-local\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(avatar.url))fail('LOCAL_ROLE_AVATAR_INVALID','头像素材无效');}
    if(name==='suna_self'&&args.mode==='get'){check();const row=character(characterId);return {...publicCharacter(row),persona:row.persona??'',personality:copy(row.personality??null)};}
-   if(name==='suna_memory'&&args.mode==='list'){check();return {items:list('memory').filter(row=>row.characterId===characterId).slice(-(args.limit??20)).reverse().map(row=>({id:row.id,content:row.desc,version:row.version}))};}
+   if(name==='suna_memory'&&args.mode==='list'){check();return {items:list('memory').filter(row=>row.characterId===characterId).slice(-(args.limit??20)).reverse().map(row=>({id:row.id,content:row.desc,...workMemoryFields(row),version:row.version}))};}
    if(name==='suna_contacts'){check();return {characters:list('character').filter(row=>row.id!==characterId).map(publicCharacter),groups:list('conversation').filter(row=>openGroup(row)&&row.participantIds.includes(characterId)).map(row=>({id:row.id,title:row.title,version:row.version,participantIds:copy(row.participantIds)}))};}
    if(name==='suna_peer_message'){check();return (scope==='a2a'?peerEnqueue:peers.enqueue)({actorId:characterId,targetId:args.targetId,originConversationId:conversationId,runId,triggerId:trigger.id,requestId:args.requestId,content:args.content,senderSessionId:sessionSource?.(),signal});}
    const result=mutation(name,args,()=>{
@@ -72,11 +73,15 @@ export function createLocalRoleService({read,list,put,remove,transaction,createC
     }
     if(name==='suna_memory'){
      check();if(!['add','update','remove'].includes(args.mode))fail('LOCAL_ROLE_INVALID','记忆操作无效');
-     if(args.mode!=='remove'&&typeof args.content!=='string')fail('LOCAL_ROLE_INVALID','请提供记忆正文');
      const row=args.mode==='add'?null:ownMemory(args.id);if(row)requireVersion(row,args.expectedVersion);
+     const sourceId=row?row.sourceConversationId:conversationId;
+     const channel=row?.sourceChannel??(sourceId?.startsWith('a2a:')
+       ? {conversationId:sourceId,platform:'a2a',kind:'private',label:'角色间私聊'}
+       : sourceId?workMemorySourceChannel(read('conversation',sourceId)):null);
+     const note=args.mode==='remove'?null:normalizeWorkMemoryEntry(args,{channel});
      const id=row?.id??`memory_${randomUUID()}`;
      if(row)put('local-role-memory-history',randomUUID(),{characterId,memoryId:id,previous:copy(row),operation:args.mode,runId,triggerId:trigger.id});
-     let saved;if(args.mode==='remove')remove('memory',id);else saved=put('memory',id,{...row,characterId,desc:args.content,source:row?.source??'agent',sourceConversationId:row?.sourceConversationId??conversationId,sourceMessageIds:row?.sourceMessageIds??[trigger.id],time:row?.time??clock(),createdAt:row?.createdAt??clock(),editedBy:{runId,triggerId:trigger.id}});
+     let saved;if(args.mode==='remove')remove('memory',id);else saved=put('memory',id,{...row,characterId,...note,desc:note.what,source:row?.source??'agent',...(sourceId?{sourceConversationId:sourceId}:{}),...(channel?{sourceChannel:channel}:{}),...(!row?{sourceRunId:runId}:{}),sourceMessageIds:row?.sourceMessageIds??[trigger.id],time:row?.time??clock(),createdAt:row?.createdAt??clock(),editedBy:{runId,triggerId:trigger.id}});
      const person=character(characterId);put('character',characterId,{...person,memoryVersion:(person.memoryVersion??0)+1});changed('characters.changed');return {status:args.mode==='remove'?'removed':args.mode==='add'?'created':'updated',id,...(saved?{version:saved.version}:{})};
     }
     if(name==='suna_create_bot'){

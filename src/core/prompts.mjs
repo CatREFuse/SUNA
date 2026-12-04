@@ -1,5 +1,5 @@
 /** Prompt rendering intentionally does not use eval, Function or HTML parsing. */
-export const VARIABLE_NAMES = ['character_name','persona_immutable','persona_mutable','backgrounds','temper','trait','habit','dialogue','emotion','environment','work_conv','work_entries','state','state_updated','work_memory','work_memory_updated','recalled_memories','recent_messages','user_input','system_time','language','expressions','persona','recent_diaries','system_language','elapsed_minutes','associate_memory','dream_sampled_messages','worker_input','diary_sampled_messages','source_messages','tone_recent_dialogs','message_context','memory.user_profile','utils.roll'];
+export const VARIABLE_NAMES = ['workspace_access_policy','character_name','persona_immutable','persona_mutable','backgrounds','temper','trait','habit','dialogue','emotion','environment','work_conv','work_entries','state','state_updated','work_memory','work_memory_updated','recalled_memories','recent_messages','user_input','system_time','language','expressions','persona','recent_diaries','system_language','elapsed_minutes','associate_memory','dream_sampled_messages','worker_input','diary_sampled_messages','source_messages','tone_recent_dialogs','message_context','memory.user_profile','utils.roll'];
 
 export function condition(expression, variables = {}) {
   if (expression.length > 512) throw new Error('条件表达式不能超过 512 字符');
@@ -96,14 +96,17 @@ export function assembleRuntimePrompts({ system, developer = '', input, variable
   }
   const systemPrompt = stable(system), developerPrompt = developer ? stable(developer) : '';
   const prompt = systemPrompt + (!options.separateDeveloper && developerPrompt ? '\n\n' + developerPrompt : '');
-  let inputPrompt = renderPrompt(input, variables, options).text;
+  const spans=options.trackWorkMemory?[]:undefined;
+  let inputPrompt = renderPrompt(input, variables, {...options,workMemorySpans:spans}).text;
   for (const fragment of fragments) {
-    const text = renderPrompt(fragment, variables, options).text;
+    const fragmentSpans=spans?[]:undefined;
+    const text = renderPrompt(fragment, variables, {...options,workMemorySpans:fragmentSpans}).text;
+    for(const [start,end] of fragmentSpans??[])spans.push([inputPrompt.length+1+start,inputPrompt.length+1+end]);
     if (text) inputPrompt += '\n' + text;
   }
   for (const binding of rollBindings) dynamicValues[binding.name] = binding.value;
   if (Object.keys(dynamicValues).length) inputPrompt += `\n<runtime_variables>${JSON.stringify(dynamicValues)}</runtime_variables>`;
-  return options.separateDeveloper ? { prompt, developerPrompt, inputPrompt } : { prompt, inputPrompt };
+  return {prompt,...(options.separateDeveloper?{developerPrompt}:{}),inputPrompt,...(spans?{workMemorySpans:spans}:{})};
 }
 
 function rollInteger() {
@@ -114,7 +117,7 @@ function rollInteger() {
   return word[0] % 100 + 1;
 }
 
-export function renderPrompt(content, variables = {}, { strict = true, roll = rollInteger, rollBindings } = {}) {
+export function renderPrompt(content, variables = {}, { strict = true, roll = rollInteger, rollBindings, workMemorySpans } = {}) {
   // Stable system text may refer to values carried in this turn's user input.
   // Sampling still happens independently for every evaluated occurrence.
   function expandRolls(text) {
@@ -133,11 +136,24 @@ export function renderPrompt(content, variables = {}, { strict = true, roll = ro
   const conditional = renderConditions(content, variables);
   // Expand only authored templates and persona fields. User messages, recalled
   // documents and tool output containing this literal are never evaluated.
-  const text = conditional.replace(/{{\s*([\w.]+)\s*}}|@\{utils\.roll\}/g, (match,name)=> {
-    if (name === 'utils.roll' || match === '@{utils.roll}') return expandRolls(match);
+  let renderedDelta=0;
+  const text = conditional.replace(/{{\s*([\w.]+)\s*}}|@\{utils\.roll\}/g, (match,name,offset)=> {
+    if (name === 'utils.roll' || match === '@{utils.roll}') {
+      const value=expandRolls(match);
+      renderedDelta+=value.length-match.length;
+      return value;
+    }
     const value = variables[name];
     const serialized = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
-    return personaVariables.has(name) ? expandRolls(serialized) : serialized;
+    const result=personaVariables.has(name)?expandRolls(serialized):serialized;
+    if(workMemorySpans&&name==='work_memory_updated'&&value&&typeof value==='object'){
+      const opening='<work_memory_updated>',closing='</work_memory_updated>';
+      if(conditional.slice(Math.max(0,offset-opening.length),offset)===opening&&conditional.startsWith(closing,offset+match.length)){
+        workMemorySpans.push([offset+renderedDelta-opening.length,offset+renderedDelta+result.length+closing.length]);
+      }
+    }
+    renderedDelta+=result.length-match.length;
+    return result;
   });
   return { text, missing, variables: [...new Set([...refs, ...(content.includes('@{utils.roll}') ? ['utils.roll'] : [])])] };
 }

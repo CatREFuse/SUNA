@@ -42,7 +42,7 @@ export function createChannelNameResolver({host,getAccounts,listConversations,se
         entry[kind]=names;
       }
       entry.expires=success?now()+ttlMs:0;entry.retryAfter=success?0:now()+backoffMs;
-      let changed=false;for(const conversation of listConversations())changed=apply(conversation)||changed;
+      let changed=false;for(const conversation of listConversations(accountId))changed=apply(conversation)||changed;
       if(changed)onChanged();return changed;
     })();
     pending.set(accountId,task);void task.finally(()=>{if(pending.get(accountId)===task)pending.delete(accountId);}).catch(()=>{});return task;

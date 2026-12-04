@@ -1,0 +1,31 @@
+import { cp, mkdir, readFile, writeFile, stat, chmod } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const source=process.argv[2] || process.env.SUNA_DSH_SOURCE;
+if(!source)throw new Error('Usage: node scripts/dsh-bundle.mjs /path/to/official-dsh-install [node-binary]');
+const nodeSource=process.argv[3] || process.execPath;
+const pnpmSource=process.argv[4] || process.env.SUNA_PNPM_SOURCE;
+const target=path.join(root,'runtime','dsh');
+const pkg=JSON.parse(await readFile(path.join(source,'node_modules/@deepseek-ai/dsh/package.json'),'utf8'));
+if(pkg.name!=='@deepseek-ai/dsh')throw new Error('Source is not an official DSH installation');
+await mkdir(target,{recursive:true});
+await cp(path.join(source,'node_modules'),path.join(target,'node_modules'),{recursive:true,verbatimSymlinks:true});
+await mkdir(path.join(target,'bin'),{recursive:true});
+await cp(nodeSource,path.join(target,'bin',process.platform==='win32'?'node.exe':'node'));
+const managers={npm:path.resolve(path.dirname(nodeSource),'../lib/node_modules/npm'),...(pnpmSource?{pnpm:pnpmSource}:{})};
+for(const [name,sourcePath] of Object.entries(managers)){
+  await stat(path.join(sourcePath,'package.json'));
+  await cp(sourcePath,path.join(target,'package-managers',name),{recursive:true,verbatimSymlinks:true});
+  const entry=name==='npm'?'npm-cli.js':'pnpm.cjs';
+  const shim=path.join(target,'bin',name);
+  await writeFile(shim,`#!/bin/sh\nbin_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\nexec "$bin_dir/node" "$bin_dir/../package-managers/${name}/bin/${entry}" "$@"\n`);
+  await chmod(shim,0o755);
+  await writeFile(shim+'.cmd',`@echo off\r\n"%~dp0node.exe" "%~dp0..\\package-managers\\${name}\\bin\\${entry}" %*\r\n`);
+}
+await writeFile(path.join(target,'package.json'),JSON.stringify({private:true,type:'module',dependencies:{'@deepseek-ai/dsh':pkg.version}},null,2));
+const cli=path.join(target,'node_modules/@deepseek-ai/dsh/lib/bin.js');
+await stat(cli);
+await writeFile(path.join(target,'manifest.json'),JSON.stringify({name:'@deepseek-ai/dsh',version:pkg.version,platform:process.platform,arch:process.arch,nodeVersion:process.version,packageManagers:Object.keys(managers),cliSha256:createHash('sha256').update(await readFile(cli)).digest('hex'),bundledAt:new Date().toISOString(),completeOfficialDistribution:true},null,2));
+console.log(JSON.stringify({ok:true,target,version:pkg.version,platform:process.platform,arch:process.arch}));
